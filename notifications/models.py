@@ -33,6 +33,9 @@ class Notification(models.Model):
         FEEDBACK_SUBMITTED = "FEEDBACK_SUBMITTED", "Feedback Submitted"
         FEEDBACK_APPROVED  = "FEEDBACK_APPROVED",  "Feedback Approved"
         FEEDBACK_REJECTED  = "FEEDBACK_REJECTED",  "Feedback Reviewed"
+        # ── restaurant claim events ────────────────────────────────
+        RESTAURANT_CLAIM_APPROVED = "RESTAURANT_CLAIM_APPROVED", "Restaurant Claim Approved"
+        RESTAURANT_CLAIM_REJECTED = "RESTAURANT_CLAIM_REJECTED", "Restaurant Claim Rejected"
 
     recipient = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -82,3 +85,107 @@ class Notification(models.Model):
 
     def __str__(self) -> str:
         return f"Notification[{self.event_type}] to user_id={self.recipient_id}"
+
+
+class SMSDeliveryLog(models.Model):
+    """
+    Audit and idempotency log for SMS notifications dispatched through
+    NotificationService.
+
+    Stores masked recipient numbers only (never raw phone numbers in logs)
+    and records provider status, response metadata, timestamps, and errors.
+    """
+
+    class DeliveryStatus(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        SENT = "SENT", "Sent"
+        FAILED = "FAILED", "Failed"
+        SKIPPED_NO_PHONE = "SKIPPED_NO_PHONE", "Skipped (No Phone)"
+        SKIPPED_INVALID_PHONE = "SKIPPED_INVALID_PHONE", "Skipped (Invalid Phone)"
+        SKIPPED_UNCONFIGURED = "SKIPPED_UNCONFIGURED", "Skipped (Provider Unconfigured)"
+
+    complaint = models.ForeignKey(
+        "complaints.Complaint",
+        on_delete=models.CASCADE,
+        related_name="sms_deliveries",
+        verbose_name="complaint",
+    )
+    recipient = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sms_deliveries",
+        verbose_name="recipient",
+    )
+    event_type = models.CharField(
+        max_length=40,
+        default="COMPLAINT_RESOLVED",
+        db_index=True,
+        verbose_name="SMS event type",
+    )
+    provider = models.CharField(
+        max_length=32,
+        default="none",
+        verbose_name="SMS provider",
+    )
+    recipient_masked = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        verbose_name="masked recipient phone",
+    )
+    message_body = models.TextField(verbose_name="SMS message body")
+    status = models.CharField(
+        max_length=30,
+        choices=DeliveryStatus.choices,
+        default=DeliveryStatus.PENDING,
+        db_index=True,
+        verbose_name="delivery status",
+    )
+    provider_message_id = models.CharField(
+        max_length=128,
+        blank=True,
+        default="",
+        verbose_name="provider message ID",
+    )
+    provider_response = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name="sanitized provider response",
+    )
+    failure_reason = models.TextField(
+        blank=True,
+        default="",
+        verbose_name="failure reason",
+    )
+    attempt_count = models.PositiveIntegerField(
+        default=0,
+        verbose_name="attempt count",
+    )
+    last_attempt_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="last attempt at",
+    )
+    sent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="sent at",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "SMS delivery log"
+        verbose_name_plural = "SMS delivery logs"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["complaint", "event_type"],
+                name="uniq_sms_delivery_complaint_event",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"SMS[{self.event_type}] complaint_id={self.complaint_id} status={self.status}"

@@ -51,40 +51,32 @@ describe('Login — Clean Credential Initialization', () => {
     mockRegister.mockReset()
   })
 
-  it('renders email and password fields strictly empty and initially readOnly on initial load', () => {
+  it('renders email and password fields strictly empty on initial load', () => {
     renderLogin()
     const emailInput = screen.getByLabelText(/email/i) as HTMLInputElement
     const passwordInput = screen.getByLabelText(/password/i) as HTMLInputElement
 
     expect(emailInput).toBeInTheDocument()
     expect(emailInput.value).toBe('')
-    expect(emailInput.readOnly).toBe(true)
 
     expect(passwordInput).toBeInTheDocument()
     expect(passwordInput.value).toBe('')
-    expect(passwordInput.readOnly).toBe(true)
 
     expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument()
   })
 
-  it('removes readOnly and allows normal typing when user focuses or clicks fields', async () => {
+  it('allows normal typing when user focuses or clicks fields', async () => {
     renderLogin()
     const emailInput = screen.getByLabelText(/email/i) as HTMLInputElement
     const passwordInput = screen.getByLabelText(/password/i) as HTMLInputElement
 
-    // Initially readOnly to mitigate Chrome autofill
-    expect(emailInput.readOnly).toBe(true)
-    expect(passwordInput.readOnly).toBe(true)
-
     // User focuses/clicks email field
     await userEvent.click(emailInput)
-    expect(emailInput.readOnly).toBe(false)
     await userEvent.type(emailInput, 'user@example.com')
     expect(emailInput.value).toBe('user@example.com')
 
     // User focuses/clicks password field
     await userEvent.click(passwordInput)
-    expect(passwordInput.readOnly).toBe(false)
     await userEvent.type(passwordInput, 'MySecurePassword123')
     expect(passwordInput.value).toBe('MySecurePassword123')
   })
@@ -194,8 +186,6 @@ describe('Login — Clean Credential Initialization', () => {
     const reloadedPassword = screen.getByLabelText(/password/i) as HTMLInputElement
     expect(reloadedEmail.value).toBe('')
     expect(reloadedPassword.value).toBe('')
-    expect(reloadedEmail.readOnly).toBe(true)
-    expect(reloadedPassword.readOnly).toBe(true)
   })
 
   it('does not prefill fields even if query/search params are provided in URL', () => {

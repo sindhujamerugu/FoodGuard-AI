@@ -25,6 +25,7 @@ Rules enforced here (never in views)
 import logging
 from datetime import timedelta
 
+from django.db import transaction
 from django.utils import timezone
 
 from complaints.models import Complaint
@@ -132,6 +133,7 @@ def _fire_notification(complaint: Complaint, officer: PrototypeOfficer, event_ty
 # Public API
 # ---------------------------------------------------------------------------
 
+@transaction.atomic
 def assign_complaint(complaint: Complaint) -> OfficerComplaintAssignment | None:
     """
     Route a newly submitted complaint to its Level-1 officer.
@@ -192,7 +194,7 @@ def assign_complaint(complaint: Complaint) -> OfficerComplaintAssignment | None:
     )
 
     # Append-only audit event
-    EscalationEvent.objects.create(
+    esc_event = EscalationEvent.objects.create(
         complaint        = complaint,
         from_level       = None,   # initial — no previous level
         to_level         = level,
@@ -204,6 +206,24 @@ def assign_complaint(complaint: Complaint) -> OfficerComplaintAssignment | None:
             f"Your complaint has been assigned for review by the designated "
             f"authority: {officer.designation}."
         ),
+    )
+
+    from investigations.models import InvestigationAuditEvent
+    from investigations.services import InvestigationAuditService
+    InvestigationAuditService.record_event(
+        event_type=InvestigationAuditEvent.EventType.OFFICER_ASSIGNED,
+        summary=f"Complaint assigned to {officer.designation} ({level.name}).",
+        food_report=complaint.food_report,
+        complaint=complaint,
+        actor=None,
+        actor_role="SYSTEM",
+        metadata={
+            "assignment_id": assignment.pk,
+            "escalation_event_id": esc_event.pk,
+            "to_level": level.order,
+            "officer_id": officer.pk,
+            "dedup_key": f"escalation_event:{esc_event.pk}",
+        },
     )
 
     _fire_notification(
@@ -219,6 +239,7 @@ def assign_complaint(complaint: Complaint) -> OfficerComplaintAssignment | None:
     return assignment
 
 
+@transaction.atomic
 def escalate_assignment(
     assignment: OfficerComplaintAssignment,
     *,
@@ -249,6 +270,11 @@ def escalate_assignment(
         raise OfficerAssignmentError(
             f"Cannot escalate complaint #{complaint.pk} — assignment is ON_HOLD."
         )
+    if not assignment.is_active:
+        raise OfficerAssignmentError(
+            f"Cannot escalate assignment #{assignment.pk} — current status "
+            f"'{assignment.get_status_display()}' is not active."
+        )
 
     next_level = _next_enabled_level(assignment.level)
 
@@ -261,7 +287,7 @@ def escalate_assignment(
             assignment.level.code,
         )
         # Keep existing assignment but record the event
-        EscalationEvent.objects.create(
+        final_event = EscalationEvent.objects.create(
             complaint            = complaint,
             from_level           = assignment.level,
             to_level             = assignment.level,  # stays at same level
@@ -275,6 +301,25 @@ def escalate_assignment(
                 "Your complaint has reached the highest configured authority level "
                 "and is awaiting final administrative review."
             ),
+        )
+        from investigations.models import InvestigationAuditEvent
+        from investigations.services import InvestigationAuditService
+        InvestigationAuditService.record_event(
+            event_type=InvestigationAuditEvent.EventType.OFFICER_ESCALATED,
+            summary=f"Complaint reached final officer escalation level ({assignment.level.name}).",
+            food_report=complaint.food_report,
+            complaint=complaint,
+            actor=performed_by,
+            metadata={
+                "assignment_id": assignment.pk,
+                "escalation_event_id": final_event.pk,
+                "from_level": assignment.level.order,
+                "to_level": assignment.level.order,
+                "trigger": trigger,
+                "reason": reason,
+                "final_level_reached": True,
+                "dedup_key": f"escalation_event:{final_event.pk}",
+            },
         )
         return None
 
@@ -313,7 +358,7 @@ def escalate_assignment(
         deadline_at = deadline,
     )
 
-    EscalationEvent.objects.create(
+    esc_event = EscalationEvent.objects.create(
         complaint            = complaint,
         from_level           = assignment.level,
         to_level             = next_level,
@@ -327,6 +372,26 @@ def escalate_assignment(
             f"Your complaint has been escalated to the {next_level.name} "
             f"as the previous authority did not resolve it within the required time."
         ),
+    )
+
+    from investigations.models import InvestigationAuditEvent
+    from investigations.services import InvestigationAuditService
+    InvestigationAuditService.record_event(
+        event_type=InvestigationAuditEvent.EventType.OFFICER_ESCALATED,
+        summary=f"Escalated from {assignment.level.name} to {next_level.name}.",
+        food_report=complaint.food_report,
+        complaint=complaint,
+        actor=performed_by,
+        metadata={
+            "assignment_id": new_assignment.pk,
+            "previous_assignment_id": assignment.pk,
+            "escalation_event_id": esc_event.pk,
+            "from_level": assignment.level.order,
+            "to_level": next_level.order,
+            "trigger": trigger,
+            "reason": reason,
+            "dedup_key": f"escalation_event:{esc_event.pk}",
+        },
     )
 
     if next_officer:
@@ -343,6 +408,7 @@ def escalate_assignment(
     return new_assignment
 
 
+@transaction.atomic
 def place_on_hold(
     assignment: OfficerComplaintAssignment,
     *,
@@ -362,9 +428,25 @@ def place_on_hold(
     assignment.hold_started_at = timezone.now()
     assignment.hold_reason    = reason
     assignment.save(update_fields=["status", "hold_started_at", "hold_reason", "updated_at"])
+
+    from investigations.models import InvestigationAuditEvent
+    from investigations.services import InvestigationAuditService
+    InvestigationAuditService.record_event(
+        event_type=InvestigationAuditEvent.EventType.OFFICER_ASSIGNMENT_HELD,
+        summary="Officer assignment placed on administrative hold.",
+        food_report=assignment.complaint.food_report,
+        complaint=assignment.complaint,
+        actor=performed_by,
+        metadata={
+            "assignment_id": assignment.pk,
+            "to_status": OfficerComplaintAssignment.AssignmentStatus.ON_HOLD,
+            "reason": reason,
+        },
+    )
     return assignment
 
 
+@transaction.atomic
 def resume_from_hold(
     assignment: OfficerComplaintAssignment,
     *,
@@ -388,6 +470,110 @@ def resume_from_hold(
     assignment.save(update_fields=[
         "status", "hold_started_at", "hold_duration_days", "updated_at"
     ])
+
+    from investigations.models import InvestigationAuditEvent
+    from investigations.services import InvestigationAuditService
+    InvestigationAuditService.record_event(
+        event_type=InvestigationAuditEvent.EventType.OFFICER_ASSIGNMENT_RESUMED,
+        summary="Officer assignment resumed from hold.",
+        food_report=assignment.complaint.food_report,
+        complaint=assignment.complaint,
+        actor=performed_by,
+        metadata={
+            "assignment_id": assignment.pk,
+            "from_status": OfficerComplaintAssignment.AssignmentStatus.ON_HOLD,
+            "to_status": OfficerComplaintAssignment.AssignmentStatus.ASSIGNED,
+            "hold_duration_days": assignment.hold_duration_days,
+        },
+    )
+    return assignment
+
+
+_ALLOWED_ASSIGNMENT_PATCH_TRANSITIONS: dict[str, set[str]] = {
+    OfficerComplaintAssignment.AssignmentStatus.ASSIGNED: {
+        OfficerComplaintAssignment.AssignmentStatus.UNDER_INVESTIGATION,
+        OfficerComplaintAssignment.AssignmentStatus.ACTION_TAKEN,
+        OfficerComplaintAssignment.AssignmentStatus.RESOLVED,
+    },
+    OfficerComplaintAssignment.AssignmentStatus.UNDER_INVESTIGATION: {
+        OfficerComplaintAssignment.AssignmentStatus.ACTION_TAKEN,
+        OfficerComplaintAssignment.AssignmentStatus.RESOLVED,
+    },
+    OfficerComplaintAssignment.AssignmentStatus.ACTION_TAKEN: {
+        OfficerComplaintAssignment.AssignmentStatus.RESOLVED,
+    },
+    OfficerComplaintAssignment.AssignmentStatus.ON_HOLD: set(),
+    OfficerComplaintAssignment.AssignmentStatus.ESCALATED: set(),
+    OfficerComplaintAssignment.AssignmentStatus.RESOLVED: set(),
+}
+
+
+@transaction.atomic
+def update_assignment_details(
+    assignment: OfficerComplaintAssignment,
+    *,
+    validated_data: dict,
+    performed_by=None,
+) -> OfficerComplaintAssignment:
+    """
+    Validate and apply administrative/reviewer updates to an assignment.
+
+    Enforces terminal-state immutability (RESOLVED/ESCALATED), validates
+    lifecycle transitions (requiring /hold/ or /resume/ or /escalate/ for
+    ON_HOLD and ESCALATED transitions), and sets resolved_at on resolution.
+    """
+    if not assignment.is_active:
+        raise OfficerAssignmentError(
+            f"Assignment #{assignment.pk} is in terminal status "
+            f"'{assignment.get_status_display()}' and cannot be modified."
+        )
+
+    old_status = assignment.status
+    new_status = validated_data.get("status")
+    update_fields: list[str] = ["updated_at"]
+    changed_fields: list[str] = []
+
+    if new_status is not None and new_status != assignment.status:
+        allowed = _ALLOWED_ASSIGNMENT_PATCH_TRANSITIONS.get(assignment.status, set())
+        if new_status not in allowed:
+            raise OfficerAssignmentError(
+                f"Status transition from '{assignment.status}' to '{new_status}' is not allowed."
+            )
+        assignment.status = new_status
+        update_fields.append("status")
+        changed_fields.append("status")
+        if new_status == OfficerComplaintAssignment.AssignmentStatus.RESOLVED:
+            assignment.resolved_at = timezone.now()
+            update_fields.append("resolved_at")
+
+    if "investigation_notes" in validated_data:
+        assignment.investigation_notes = validated_data["investigation_notes"]
+        update_fields.append("investigation_notes")
+        changed_fields.append("investigation_notes")
+
+    if "action_taken" in validated_data:
+        assignment.action_taken = validated_data["action_taken"]
+        update_fields.append("action_taken")
+        changed_fields.append("action_taken")
+
+    assignment.save(update_fields=update_fields)
+
+    if changed_fields:
+        from investigations.models import InvestigationAuditEvent
+        from investigations.services import InvestigationAuditService
+        InvestigationAuditService.record_event(
+            event_type=InvestigationAuditEvent.EventType.OFFICER_ASSIGNMENT_UPDATED,
+            summary=f"Officer assignment updated ({', '.join(changed_fields)}).",
+            food_report=assignment.complaint.food_report,
+            complaint=assignment.complaint,
+            actor=performed_by,
+            metadata={
+                "assignment_id": assignment.pk,
+                "changed_fields": changed_fields,
+                "from_status": old_status,
+                "to_status": assignment.status,
+            },
+        )
     return assignment
 
 

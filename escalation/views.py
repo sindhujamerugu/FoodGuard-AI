@@ -120,7 +120,10 @@ class EscalationDetailView(APIView):
             )
 
         serializer = EscalationUpdateSerializer(
-            escalation, data=request.data, partial=True
+            escalation,
+            data=request.data,
+            partial=True,
+            context={"request": request},
         )
         if not serializer.is_valid():
             return Response(

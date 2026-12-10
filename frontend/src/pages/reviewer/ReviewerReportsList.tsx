@@ -358,17 +358,30 @@ export default function ReviewerReportsList() {
 
                   {/* Open Case Action */}
                   <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                    <Button
-                      size="sm"
-                      className="bg-neutral-900 hover:bg-neutral-800 text-white text-xs group-hover:bg-primary-700"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        navigate(`/reviewer/reports/${r.id}`)
-                      }}
-                    >
-                      Open Case
-                      <ArrowRight className="size-3.5 ml-1" />
-                    </Button>
+                    <div className="inline-flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="text-xs"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          navigate(`/reviewer/investigations/reports/${r.id}`)
+                        }}
+                      >
+                        Workspace
+                      </Button>
+                      <Button
+                        size="sm"
+                        className="bg-neutral-900 hover:bg-neutral-800 text-white text-xs group-hover:bg-primary-700"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          navigate(`/reviewer/reports/${r.id}`)
+                        }}
+                      >
+                        Open Case
+                        <ArrowRight className="size-3.5 ml-1" />
+                      </Button>
+                    </div>
                   </td>
                 </Reveal>
               ))}

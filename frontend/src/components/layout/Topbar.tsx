@@ -60,7 +60,9 @@ export function Topbar({ title, onMenuClick }: { title: string; onMenuClick: () 
         {/* Notification bell — only for authenticated users */}
         <button
           type="button"
-          onClick={() => navigate('/notifications')}
+          onClick={() =>
+            navigate(user.role === 'RESTAURANT_USER' ? '/restaurant/notifications' : '/notifications')
+          }
           aria-label={
             unreadCount > 0
               ? t('topbar.unreadCount', { count: unreadCount })

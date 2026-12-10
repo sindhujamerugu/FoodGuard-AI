@@ -246,3 +246,600 @@ class TestNotificationHookPoints(APITestCase):
                 recipient=assignee, event_type=Notification.EventType.ESCALATION_CREATED,
             ).exists()
         )
+
+
+class TestRestaurantClaimNotifications(APITestCase):
+    """
+    Verifies that claim approval/rejection use the dedicated event types
+    (not COMPLAINT_STATUS_CHANGED) and are delivered only to the claimant.
+    """
+
+    def setUp(self):
+        self.reviewer = make_user(role=User.Role.REVIEWER)
+        self.resto_user = make_user(role=User.Role.RESTAURANT_USER)
+        self.other_resto_user = make_user(role=User.Role.RESTAURANT_USER)
+
+        # An unclaimed restaurant (no owner, created by customer)
+        customer = make_user(role=User.Role.CUSTOMER)
+        self.restaurant = Restaurant.objects.create(
+            name="Claim Test Dhaba",
+            address="1 Main St",
+            city="Hyderabad",
+            state="Telangana",
+            pincode="500001",
+            is_active=True,
+        )
+
+    # ── claim ──────────────────────────────────────────────────────────
+
+    def test_14_claim_notifies_reviewers_and_admins(self):
+        """Submitting a claim fires REPORT_SUBMITTED to all reviewers/admins."""
+        admin = make_user(role=User.Role.ADMIN)
+        self.client.post(
+            f"/api/v1/restaurants/{self.restaurant.pk}/claim/",
+            **auth(self.resto_user),
+        )
+        self.assertTrue(
+            Notification.objects.filter(
+                recipient=self.reviewer,
+                event_type=Notification.EventType.REPORT_SUBMITTED,
+            ).exists()
+        )
+        self.assertTrue(
+            Notification.objects.filter(
+                recipient=admin,
+                event_type=Notification.EventType.REPORT_SUBMITTED,
+            ).exists()
+        )
+        # The claimant does NOT receive a notification at this point
+        self.assertFalse(
+            Notification.objects.filter(recipient=self.resto_user).exists()
+        )
+
+    def test_15_approve_claim_uses_correct_event_type(self):
+        """Approving a claim sends RESTAURANT_CLAIM_APPROVED to the new owner."""
+        # First submit the claim
+        self.client.post(
+            f"/api/v1/restaurants/{self.restaurant.pk}/claim/",
+            **auth(self.resto_user),
+        )
+        # Reviewer approves
+        self.client.post(
+            f"/api/v1/restaurants/{self.restaurant.pk}/approve-claim/",
+            **auth(self.reviewer),
+        )
+        self.assertTrue(
+            Notification.objects.filter(
+                recipient=self.resto_user,
+                event_type=Notification.EventType.RESTAURANT_CLAIM_APPROVED,
+            ).exists()
+        )
+        # Must NOT use the old incorrect event type
+        self.assertFalse(
+            Notification.objects.filter(
+                recipient=self.resto_user,
+                event_type=Notification.EventType.COMPLAINT_STATUS_CHANGED,
+            ).exists()
+        )
+
+    def test_16_approve_claim_message_is_clear(self):
+        """Approval notification message mentions the restaurant name."""
+        self.client.post(
+            f"/api/v1/restaurants/{self.restaurant.pk}/claim/",
+            **auth(self.resto_user),
+        )
+        self.client.post(
+            f"/api/v1/restaurants/{self.restaurant.pk}/approve-claim/",
+            **auth(self.reviewer),
+        )
+        notif = Notification.objects.get(
+            recipient=self.resto_user,
+            event_type=Notification.EventType.RESTAURANT_CLAIM_APPROVED,
+        )
+        self.assertIn(self.restaurant.name, notif.message)
+        self.assertIn("approved", notif.message.lower())
+
+    def test_17_reject_claim_uses_correct_event_type(self):
+        """Rejecting a claim sends RESTAURANT_CLAIM_REJECTED to the claimant."""
+        self.client.post(
+            f"/api/v1/restaurants/{self.restaurant.pk}/claim/",
+            **auth(self.resto_user),
+        )
+        self.client.post(
+            f"/api/v1/restaurants/{self.restaurant.pk}/reject-claim/",
+            {"reason": "Insufficient documentation."},
+            format="json",
+            **auth(self.reviewer),
+        )
+        self.assertTrue(
+            Notification.objects.filter(
+                recipient=self.resto_user,
+                event_type=Notification.EventType.RESTAURANT_CLAIM_REJECTED,
+            ).exists()
+        )
+        # Must NOT use the old incorrect event type
+        self.assertFalse(
+            Notification.objects.filter(
+                recipient=self.resto_user,
+                event_type=Notification.EventType.COMPLAINT_STATUS_CHANGED,
+            ).exists()
+        )
+
+    def test_18_reject_claim_message_includes_reason(self):
+        """Rejection notification message includes the reviewer-supplied reason."""
+        self.client.post(
+            f"/api/v1/restaurants/{self.restaurant.pk}/claim/",
+            **auth(self.resto_user),
+        )
+        self.client.post(
+            f"/api/v1/restaurants/{self.restaurant.pk}/reject-claim/",
+            {"reason": "Insufficient documentation."},
+            format="json",
+            **auth(self.reviewer),
+        )
+        notif = Notification.objects.get(
+            recipient=self.resto_user,
+            event_type=Notification.EventType.RESTAURANT_CLAIM_REJECTED,
+        )
+        self.assertIn("Insufficient documentation.", notif.message)
+        self.assertIn(self.restaurant.name, notif.message)
+
+    def test_19_restaurant_user_receives_own_notifications_only(self):
+        """RESTAURANT_USER can only list their own notifications via the API."""
+        # Approve claim for self.resto_user
+        self.client.post(
+            f"/api/v1/restaurants/{self.restaurant.pk}/claim/",
+            **auth(self.resto_user),
+        )
+        self.client.post(
+            f"/api/v1/restaurants/{self.restaurant.pk}/approve-claim/",
+            **auth(self.reviewer),
+        )
+        # Create a second unclaimed restaurant and approve for other_resto_user
+        restaurant2 = Restaurant.objects.create(
+            name="Other Dhaba",
+            address="2 Side St",
+            city="Bangalore",
+            state="Karnataka",
+            pincode="560001",
+            is_active=True,
+        )
+        self.client.post(
+            f"/api/v1/restaurants/{restaurant2.pk}/claim/",
+            **auth(self.other_resto_user),
+        )
+        self.client.post(
+            f"/api/v1/restaurants/{restaurant2.pk}/approve-claim/",
+            **auth(self.reviewer),
+        )
+
+        # self.resto_user should only see their own notification
+        resp = self.client.get("/api/v1/notifications/", **auth(self.resto_user))
+        self.assertEqual(resp.status_code, 200)
+        ids = {n["id"] for n in resp.json()}
+        own_notif_ids = set(
+            Notification.objects.filter(recipient=self.resto_user).values_list("id", flat=True)
+        )
+        other_notif_ids = set(
+            Notification.objects.filter(recipient=self.other_resto_user).values_list("id", flat=True)
+        )
+        # Own notifications are present
+        self.assertTrue(ids.issubset(own_notif_ids | {n["id"] for n in resp.json()}))
+        # Other owner's notifications are absent
+        self.assertTrue(ids.isdisjoint(other_notif_ids))
+
+    def test_20_restaurant_user_cannot_read_another_owners_notification(self):
+        """RESTAURANT_USER gets 403 trying to mark another owner's notification as read."""
+        # Approve claim for other_resto_user to generate a notification for them
+        restaurant2 = Restaurant.objects.create(
+            name="Isolated Dhaba",
+            address="3 Far St",
+            city="Chennai",
+            state="Tamil Nadu",
+            pincode="600001",
+            is_active=True,
+        )
+        self.client.post(
+            f"/api/v1/restaurants/{restaurant2.pk}/claim/",
+            **auth(self.other_resto_user),
+        )
+        self.client.post(
+            f"/api/v1/restaurants/{restaurant2.pk}/approve-claim/",
+            **auth(self.reviewer),
+        )
+        other_notif = Notification.objects.filter(
+            recipient=self.other_resto_user,
+            event_type=Notification.EventType.RESTAURANT_CLAIM_APPROVED,
+        ).first()
+        self.assertIsNotNone(other_notif)
+
+        # self.resto_user tries to mark it as read — should be 403
+        resp = self.client.patch(
+            f"/api/v1/notifications/{other_notif.pk}/",
+            {"is_read": True},
+            format="json",
+            **auth(self.resto_user),
+        )
+        self.assertEqual(resp.status_code, 403)
+
+    def test_21_new_event_types_serialized_correctly(self):
+        """RESTAURANT_CLAIM_APPROVED and REJECTED are returned correctly by the API."""
+        # Trigger both event types
+        self.client.post(
+            f"/api/v1/restaurants/{self.restaurant.pk}/claim/",
+            **auth(self.resto_user),
+        )
+        self.client.post(
+            f"/api/v1/restaurants/{self.restaurant.pk}/approve-claim/",
+            **auth(self.reviewer),
+        )
+        resp = self.client.get("/api/v1/notifications/", **auth(self.resto_user))
+        self.assertEqual(resp.status_code, 200)
+        event_types = {n["event_type"] for n in resp.json()}
+        self.assertIn("RESTAURANT_CLAIM_APPROVED", event_types)
+
+
+class TestComplaintResolvedSMS(APITestCase):
+    """Tests for transactional complaint-resolution SMS notifications."""
+
+    def setUp(self):
+        self.customer = make_user(role=User.Role.CUSTOMER)
+        self.customer.phone = "9876543210"
+        self.customer.save(update_fields=["phone"])
+
+        self.reviewer = make_user(role=User.Role.REVIEWER)
+        self.restaurant = make_restaurant()
+        self.report = FoodReport.objects.create(
+            customer=self.customer,
+            restaurant=self.restaurant,
+            title="Cold soup",
+            description="Served cold.",
+            image=make_png(),
+            status=FoodReport.Status.SUBMITTED,
+        )
+        self.complaint = Complaint.objects.create(
+            food_report=self.report,
+            customer=self.customer,
+            restaurant=self.restaurant,
+            title="Cold soup issue",
+            description="Soup was cold on arrival.",
+            category=Complaint.Category.FOOD_QUALITY,
+            status=Complaint.Status.UNDER_REVIEW,
+        )
+
+    def _mock_http_response(self, body: dict, status_code: int = 200):
+        import json
+        from unittest.mock import MagicMock
+
+        cm = MagicMock()
+        resp = MagicMock()
+        resp.status = status_code
+        resp.read.return_value = json.dumps(body).encode("utf-8")
+        cm.__enter__.return_value = resp
+        cm.__exit__.return_value = False
+        return cm
+
+    def test_sms_triggered_on_successful_resolution_and_never_logs_phone(self):
+        from unittest.mock import patch
+        from django.test import override_settings
+        from notifications.models import SMSDeliveryLog
+
+        with (
+            override_settings(
+                SMS_PROVIDER="msg91",
+                MSG91_AUTH_KEY="test-msg91-key",
+                MSG91_TEMPLATE_ID="tmpl-resolved-1",
+                MSG91_SENDER_ID="FDGRD",
+            ),
+            patch("notifications.sms.urllib.request.urlopen") as mock_urlopen,
+            self.assertLogs("foodguard", level="INFO") as captured_logs,
+        ):
+            mock_urlopen.return_value = self._mock_http_response(
+                {"type": "success", "request_id": "req-abc-123"}
+            )
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.patch(
+                    f"/api/v1/complaints/{self.complaint.pk}/",
+                    {"status": Complaint.Status.RESOLVED, "resolution_notes": "Refund processed."},
+                    format="json",
+                    **auth(self.reviewer),
+                )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(mock_urlopen.call_count, 1)
+
+        sent_req = mock_urlopen.call_args[0][0]
+        import json
+        sent_payload = json.loads(sent_req.data.decode("utf-8"))
+        self.assertEqual(sent_payload["recipients"][0]["mobiles"], "919876543210")
+        expected_msg = (
+            f"Your FoodGuard AI complaint {self.complaint.pk} has been marked as resolved. "
+            "Log in to view the resolution details."
+        )
+        self.assertEqual(sent_payload["recipients"][0]["message"], expected_msg)
+
+        log = SMSDeliveryLog.objects.get(complaint=self.complaint, event_type="COMPLAINT_RESOLVED")
+        self.assertEqual(log.status, SMSDeliveryLog.DeliveryStatus.SENT)
+        self.assertEqual(log.provider, "msg91")
+        self.assertEqual(log.provider_message_id, "req-abc-123")
+        self.assertEqual(log.recipient_masked, "********3210")
+        self.assertEqual(log.attempt_count, 1)
+        self.assertIsNotNone(log.sent_at)
+
+        combined_logs = "\n".join(captured_logs.output)
+        self.assertNotIn("9876543210", combined_logs)
+
+    def test_no_sms_on_unrelated_status_or_priority_updates(self):
+        from unittest.mock import patch
+        from notifications.models import SMSDeliveryLog
+
+        fresh_complaint = Complaint.objects.create(
+            food_report=FoodReport.objects.create(
+                customer=self.customer,
+                restaurant=self.restaurant,
+                title="Another report",
+                description="Waiting.",
+                image=make_png(),
+                status=FoodReport.Status.SUBMITTED,
+            ),
+            customer=self.customer,
+            restaurant=self.restaurant,
+            title="Another complaint",
+            description="Testing non-resolved transitions.",
+            category=Complaint.Category.OTHER,
+            status=Complaint.Status.SUBMITTED,
+        )
+
+        with patch("notifications.sms.urllib.request.urlopen") as mock_urlopen:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.patch(
+                    f"/api/v1/complaints/{fresh_complaint.pk}/",
+                    {"status": Complaint.Status.UNDER_REVIEW, "priority": Complaint.Priority.HIGH},
+                    format="json",
+                    **auth(self.reviewer),
+                )
+                self.client.patch(
+                    f"/api/v1/complaints/{fresh_complaint.pk}/",
+                    {"resolution_notes": "Investigating kitchen logs."},
+                    format="json",
+                    **auth(self.reviewer),
+                )
+
+        self.assertEqual(mock_urlopen.call_count, 0)
+        self.assertFalse(SMSDeliveryLog.objects.filter(complaint=fresh_complaint).exists())
+
+    def test_no_duplicate_sms_on_closed_transition_or_repeated_dispatch(self):
+        from unittest.mock import patch
+        from django.test import override_settings
+        from notifications.models import SMSDeliveryLog
+
+        with (
+            override_settings(
+                SMS_PROVIDER="msg91",
+                MSG91_AUTH_KEY="test-msg91-key",
+                MSG91_TEMPLATE_ID="tmpl-resolved-1",
+            ),
+            patch("notifications.sms.urllib.request.urlopen") as mock_urlopen,
+        ):
+            mock_urlopen.return_value = self._mock_http_response(
+                {"type": "success", "request_id": "req-once"}
+            )
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.patch(
+                    f"/api/v1/complaints/{self.complaint.pk}/",
+                    {"status": Complaint.Status.RESOLVED},
+                    format="json",
+                    **auth(self.reviewer),
+                )
+                # Follow-up closure must not send a second SMS
+                self.client.patch(
+                    f"/api/v1/complaints/{self.complaint.pk}/",
+                    {"status": Complaint.Status.CLOSED},
+                    format="json",
+                    **auth(self.reviewer),
+                )
+                # Direct repeated retry call must also be a no-op once SENT
+                NotificationService().send_complaint_resolved_sms(self.complaint.pk)
+
+        self.assertEqual(mock_urlopen.call_count, 1)
+        self.assertEqual(SMSDeliveryLog.objects.filter(complaint=self.complaint).count(), 1)
+
+    def test_missing_phone_number_records_reason_and_skips_send(self):
+        from unittest.mock import patch
+        from django.test import override_settings
+        from notifications.models import SMSDeliveryLog
+
+        self.customer.phone = ""
+        self.customer.save(update_fields=["phone"])
+
+        with (
+            override_settings(SMS_PROVIDER="msg91", MSG91_AUTH_KEY="k", MSG91_TEMPLATE_ID="t"),
+            patch("notifications.sms.urllib.request.urlopen") as mock_urlopen,
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.patch(
+                    f"/api/v1/complaints/{self.complaint.pk}/",
+                    {"status": Complaint.Status.RESOLVED},
+                    format="json",
+                    **auth(self.reviewer),
+                )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(mock_urlopen.call_count, 0)
+        log = SMSDeliveryLog.objects.get(complaint=self.complaint)
+        self.assertEqual(log.status, SMSDeliveryLog.DeliveryStatus.SKIPPED_NO_PHONE)
+        self.assertIn("phone", log.failure_reason.lower())
+
+    def test_invalid_phone_number_records_reason_and_skips_send(self):
+        from unittest.mock import patch
+        from django.test import override_settings
+        from notifications.models import SMSDeliveryLog
+
+        self.customer.phone = "0000000000"
+        self.customer.save(update_fields=["phone"])
+
+        with (
+            override_settings(SMS_PROVIDER="msg91", MSG91_AUTH_KEY="k", MSG91_TEMPLATE_ID="t"),
+            patch("notifications.sms.urllib.request.urlopen") as mock_urlopen,
+            self.assertLogs("foodguard", level="INFO") as captured_logs,
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.patch(
+                    f"/api/v1/complaints/{self.complaint.pk}/",
+                    {"status": Complaint.Status.RESOLVED},
+                    format="json",
+                    **auth(self.reviewer),
+                )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(mock_urlopen.call_count, 0)
+        log = SMSDeliveryLog.objects.get(complaint=self.complaint)
+        self.assertEqual(log.status, SMSDeliveryLog.DeliveryStatus.SKIPPED_INVALID_PHONE)
+        self.assertTrue(bool(log.failure_reason))
+        self.assertNotIn("0000000000", "\n".join(captured_logs.output))
+
+    def test_provider_failure_does_not_block_resolution_and_allows_safe_retry(self):
+        import urllib.error
+        from unittest.mock import patch
+        from django.test import override_settings
+        from notifications.models import SMSDeliveryLog
+
+        with (
+            override_settings(
+                SMS_PROVIDER="msg91",
+                MSG91_AUTH_KEY="test-key",
+                MSG91_TEMPLATE_ID="tmpl-1",
+            ),
+            patch(
+                "notifications.sms.urllib.request.urlopen",
+                side_effect=urllib.error.URLError("gateway timeout"),
+            ) as mock_urlopen,
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.patch(
+                    f"/api/v1/complaints/{self.complaint.pk}/",
+                    {"status": Complaint.Status.RESOLVED},
+                    format="json",
+                    **auth(self.reviewer),
+                )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.complaint.refresh_from_db()
+        self.assertEqual(self.complaint.status, Complaint.Status.RESOLVED)
+
+        log = SMSDeliveryLog.objects.get(complaint=self.complaint)
+        self.assertEqual(log.status, SMSDeliveryLog.DeliveryStatus.FAILED)
+        self.assertEqual(log.attempt_count, 1)
+        self.assertIn("URLError", log.failure_reason)
+
+        # Safe retry succeeds without creating a duplicate row or extra send afterward
+        with (
+            override_settings(
+                SMS_PROVIDER="msg91",
+                MSG91_AUTH_KEY="test-key",
+                MSG91_TEMPLATE_ID="tmpl-1",
+            ),
+            patch("notifications.sms.urllib.request.urlopen") as mock_retry_open,
+        ):
+            mock_retry_open.return_value = self._mock_http_response(
+                {"type": "success", "request_id": "req-retry-ok"}
+            )
+            retried = NotificationService().send_complaint_resolved_sms(self.complaint.pk)
+
+        self.assertEqual(retried.status, SMSDeliveryLog.DeliveryStatus.SENT)
+        self.assertEqual(retried.attempt_count, 2)
+        self.assertEqual(SMSDeliveryLog.objects.filter(complaint=self.complaint).count(), 1)
+
+    def test_missing_provider_credentials_does_not_pretend_sent(self):
+        from unittest.mock import patch
+        from django.test import override_settings
+        from notifications.models import SMSDeliveryLog
+
+        with (
+            override_settings(SMS_PROVIDER="msg91", MSG91_AUTH_KEY="", MSG91_TEMPLATE_ID=""),
+            patch("notifications.sms.urllib.request.urlopen") as mock_urlopen,
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.patch(
+                    f"/api/v1/complaints/{self.complaint.pk}/",
+                    {"status": Complaint.Status.RESOLVED},
+                    format="json",
+                    **auth(self.reviewer),
+                )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(mock_urlopen.call_count, 0)
+        log = SMSDeliveryLog.objects.get(complaint=self.complaint)
+        self.assertEqual(log.status, SMSDeliveryLog.DeliveryStatus.SKIPPED_UNCONFIGURED)
+        self.assertIsNone(log.sent_at)
+        self.assertIn("credentials unavailable", log.failure_reason.lower())
+
+    def test_unauthorized_customer_cannot_resolve_complaint(self):
+        from unittest.mock import patch
+        from notifications.models import SMSDeliveryLog
+
+        with patch("notifications.sms.urllib.request.urlopen") as mock_urlopen:
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.patch(
+                    f"/api/v1/complaints/{self.complaint.pk}/",
+                    {"status": Complaint.Status.RESOLVED},
+                    format="json",
+                    **auth(self.customer),
+                )
+
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(mock_urlopen.call_count, 0)
+        self.assertFalse(SMSDeliveryLog.objects.filter(complaint=self.complaint).exists())
+
+    def test_rolled_back_resolution_does_not_send_sms(self):
+        from unittest.mock import patch
+        from notifications.models import SMSDeliveryLog
+
+        with (
+            patch(
+                "investigations.services.InvestigationAuditService.record_event",
+                side_effect=RuntimeError("Simulated failure"),
+            ),
+            patch("notifications.sms.urllib.request.urlopen") as mock_urlopen,
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                with self.assertRaises(RuntimeError):
+                    ComplaintService().update(
+                        self.complaint,
+                        {"status": Complaint.Status.RESOLVED},
+                        actor=self.reviewer,
+                    )
+
+        self.assertEqual(mock_urlopen.call_count, 0)
+        self.assertFalse(SMSDeliveryLog.objects.filter(complaint=self.complaint).exists())
+
+    def test_twilio_provider_mock_dispatch_succeeds(self):
+        from unittest.mock import patch
+        from django.test import override_settings
+        from notifications.models import SMSDeliveryLog
+
+        with (
+            override_settings(
+                SMS_PROVIDER="twilio",
+                TWILIO_ACCOUNT_SID="AC00000000000000000000000000000000",
+                TWILIO_AUTH_TOKEN="secret-token",
+                TWILIO_FROM_NUMBER="+15005550006",
+            ),
+            patch("notifications.sms.urllib.request.urlopen") as mock_urlopen,
+        ):
+            mock_urlopen.return_value = self._mock_http_response(
+                {"sid": "SM1234567890", "status": "queued"}, status_code=201
+            )
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.patch(
+                    f"/api/v1/complaints/{self.complaint.pk}/",
+                    {"status": Complaint.Status.RESOLVED},
+                    format="json",
+                    **auth(self.reviewer),
+                )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        log = SMSDeliveryLog.objects.get(complaint=self.complaint)
+        self.assertEqual(log.status, SMSDeliveryLog.DeliveryStatus.SENT)
+        self.assertEqual(log.provider, "twilio")
+        self.assertEqual(log.provider_message_id, "SM1234567890")

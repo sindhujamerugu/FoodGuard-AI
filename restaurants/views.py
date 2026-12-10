@@ -236,8 +236,11 @@ class RestaurantApproveClaimView(APIView):
         from notifications.services import NotificationService
         NotificationService().notify(
             recipient=new_owner,
-            event_type=Notification.EventType.COMPLAINT_STATUS_CHANGED,
-            message=f"Your ownership claim for \"{restaurant.name}\" has been approved.",
+            event_type=Notification.EventType.RESTAURANT_CLAIM_APPROVED,
+            message=(
+                f"Your ownership claim for \"{restaurant.name}\" has been approved. "
+                f"You are now the verified owner of this restaurant on FoodGuard AI."
+            ),
         )
 
         return Response(RestaurantReadSerializer(restaurant).data, status=status.HTTP_200_OK)
@@ -276,7 +279,7 @@ class RestaurantRejectClaimView(APIView):
             msg += f" Reason: {reason}"
         NotificationService().notify(
             recipient=rejected_user,
-            event_type=Notification.EventType.COMPLAINT_STATUS_CHANGED,
+            event_type=Notification.EventType.RESTAURANT_CLAIM_REJECTED,
             message=msg,
         )
 

@@ -153,4 +153,6 @@ class ComplaintUpdateSerializer(serializers.ModelSerializer):
 
     def update(self, instance: Complaint, validated_data: dict) -> Complaint:
         from complaints.services import ComplaintService
-        return ComplaintService().update(instance, validated_data)
+        request = self.context.get("request")
+        actor = request.user if request is not None else None
+        return ComplaintService().update(instance, validated_data, actor=actor)

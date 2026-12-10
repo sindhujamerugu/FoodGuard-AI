@@ -537,3 +537,29 @@ class TestEscalationResponse(APITestCase):
         pk = resp.json()["id"]
         from_db = Escalation.objects.get(pk=pk)
         self.assertEqual(from_db.reason, _VALID_PAYLOAD(self.complaint.pk)["reason"])
+
+
+@override_settings(MEDIA_ROOT=TEMP_MEDIA)
+class TestStageAEscalationHardening(APITestCase):
+    """Stage A tests covering M1 CLOSED escalation immutability."""
+
+    def test_m1_closed_escalation_blocks_metadata_updates(self):
+        from django.utils import timezone
+        reviewer = make_user(role=User.Role.REVIEWER)
+        admin = make_user(role=User.Role.ADMIN)
+        complaint = make_complaint()
+        esc = Escalation.objects.create(
+            complaint=complaint,
+            created_by=reviewer,
+            escalation_level=Escalation.Level.LEVEL_1,
+            reason="Initial escalation.",
+            status=Escalation.Status.CLOSED,
+            resolved_at=timezone.now(),
+        )
+        resp = self.client.patch(
+            DETAIL_URL(esc.pk),
+            {"assigned_to": admin.pk, "resolution_notes": "Late edit"},
+            format="json",
+            **auth(reviewer),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)

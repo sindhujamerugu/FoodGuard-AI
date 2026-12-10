@@ -22,6 +22,8 @@ const CUSTOMER_NAV: NavItem[] = [
 
 const RESTAURANT_NAV: NavItem[] = [
   { labelKey: 'nav.myRestaurants', to: '/restaurant', icon: Building2, end: true },
+  { labelKey: 'nav.complaints', to: '/restaurant/complaints', icon: MessageSquare },
+  { labelKey: 'nav.notifications', to: '/restaurant/notifications', icon: Bell, badge: 'notifications' },
   { labelKey: 'nav.profile', to: '/profile', icon: User },
 ]
 

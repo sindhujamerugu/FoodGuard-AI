@@ -64,6 +64,8 @@ const FAKE_REPORT: FoodReport = {
   title: 'Discolored Chicken Gravy',
   description: 'The chicken had an unusual green tint and foul odor.',
   image: 'https://example.com/evidence.jpg',
+  location_lat: null,
+  location_lng: null,
   status: 'SUBMITTED',
   priority: 'HIGH',
   created_at: '2026-02-10T14:30:00Z',

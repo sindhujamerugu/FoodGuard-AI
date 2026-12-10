@@ -25,6 +25,7 @@ export function useCreateEscalation() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.escalations.all })
       void queryClient.invalidateQueries({ queryKey: queryKeys.complaints.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.investigations.all })
     },
   })
 }
@@ -37,6 +38,7 @@ export function useUpdateEscalation(id: number) {
       queryClient.setQueryData(queryKeys.escalations.detail(id), updated)
       void queryClient.invalidateQueries({ queryKey: queryKeys.escalations.all })
       void queryClient.invalidateQueries({ queryKey: queryKeys.complaints.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.investigations.all })
     },
   })
 }

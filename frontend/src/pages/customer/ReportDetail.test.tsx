@@ -61,6 +61,8 @@ function fakeReport(status: ReportStatus): FoodReport {
     title: 'Cold biryani',
     description: 'It was cold.',
     image: null,
+    location_lat: null,
+    location_lng: null,
     status,
     priority: 'LOW',
     created_at: '2026-01-01T00:00:00Z',

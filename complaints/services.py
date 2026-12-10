@@ -14,6 +14,7 @@ Responsibilities
 No AI logic. No escalation logic. No translation logic.
 """
 
+from django.db import transaction
 from django.utils import timezone
 
 from food_reports.models import FoodReport
@@ -77,6 +78,7 @@ class ComplaintService:
     # Creation
     # ------------------------------------------------------------------
 
+    @transaction.atomic
     def create(
         self,
         *,
@@ -108,6 +110,24 @@ class ComplaintService:
             priority=Complaint.Priority.LOW,
         )
 
+        from investigations.models import InvestigationAuditEvent
+        from investigations.services import InvestigationAuditService
+
+        InvestigationAuditService.record_event(
+            event_type=InvestigationAuditEvent.EventType.COMPLAINT_CREATED,
+            summary=f"Customer complaint filed ({complaint.category}, {complaint.priority}).",
+            food_report=food_report,
+            complaint=complaint,
+            actor=requesting_user,
+            metadata={
+                "complaint_id": complaint.pk,
+                "category": complaint.category,
+                "priority": complaint.priority,
+                "status": complaint.status,
+                "dedup_key": f"complaint_created:{complaint.pk}",
+            },
+        )
+
         from notifications.models import Notification
         from notifications.services import NotificationService
         # Reviewers and Admins are always the recipients/fallbacks for incoming complaints
@@ -127,11 +147,12 @@ class ComplaintService:
             )
 
         # ── Prototype officer auto-assignment ──────────────────────
-        # Best-effort: never raise if the food_safety_officers app has no
-        # mapping configured — complaint creation must always succeed.
+        # Savepoint keeps officer assignment + audit event atomic without
+        # rolling back complaint creation if assignment fails.
         try:
             from food_safety_officers.services import assign_complaint as _assign
-            _assign(complaint)
+            with transaction.atomic():
+                _assign(complaint)
         except Exception:
             import logging
             logging.getLogger("foodguard").exception(
@@ -145,34 +166,91 @@ class ComplaintService:
     # Update (reviewer / admin only)
     # ------------------------------------------------------------------
 
-    def update(self, complaint: Complaint, validated_data: dict) -> Complaint:
+    @transaction.atomic
+    def update(self, complaint: Complaint, validated_data: dict, actor=None) -> Complaint:
         """
         Apply a validated partial update to an existing Complaint.
 
         Handles:
+        - CLOSED complaint immutability
         - status transition validation
-        - resolved_at bookkeeping
+        - resolved_at / resolved_by accountability bookkeeping
+        - transactional audit events
         """
+        if complaint.status == Complaint.Status.CLOSED:
+            raise ComplaintError(
+                "Complaint is in terminal status 'CLOSED' and cannot be modified."
+            )
+
+        old_status = complaint.status
+        old_priority = complaint.priority
         new_status = validated_data.get("status")
-        status_changed = bool(new_status and new_status != complaint.status)
+        new_priority = validated_data.get("priority")
+        status_changed = bool(new_status and new_status != old_status)
+        priority_changed = bool(new_priority and new_priority != old_priority)
 
         if status_changed:
-            self._check_status_transition(complaint.status, new_status)
+            self._check_status_transition(old_status, new_status)
 
         for attr, value in validated_data.items():
             setattr(complaint, attr, value)
 
-        # Manage resolved_at based on the resulting status
+        # Manage resolved_at and resolved_by based on the resulting status
         current_status = getattr(complaint, "status")
         if current_status in _RESOLVED_STATUSES:
             if complaint.resolved_at is None:
                 complaint.resolved_at = timezone.now()
+            if actor is not None and (complaint.resolved_by_id is None or current_status == Complaint.Status.RESOLVED):
+                complaint.resolved_by = actor
         else:
             complaint.resolved_at = None
+            complaint.resolved_by = None
 
         complaint.save()
 
+        from investigations.models import InvestigationAuditEvent
+        from investigations.services import InvestigationAuditService
+
         if status_changed:
+            if current_status == Complaint.Status.CLOSED:
+                evt_type = InvestigationAuditEvent.EventType.INVESTIGATION_CLOSED
+                summary = f"Investigation closed ({old_status} -> CLOSED)."
+            elif current_status == Complaint.Status.RESOLVED:
+                evt_type = InvestigationAuditEvent.EventType.INVESTIGATION_RESOLVED
+                summary = f"Investigation resolved ({old_status} -> RESOLVED)."
+            else:
+                evt_type = InvestigationAuditEvent.EventType.COMPLAINT_STATUS_CHANGED
+                summary = f"Complaint status changed ({old_status} -> {current_status})."
+
+            InvestigationAuditService.record_event(
+                event_type=evt_type,
+                summary=summary,
+                food_report=complaint.food_report,
+                complaint=complaint,
+                actor=actor,
+                metadata={
+                    "complaint_id": complaint.pk,
+                    "from_status": old_status,
+                    "to_status": current_status,
+                    "has_resolution_notes": bool((complaint.resolution_notes or "").strip()),
+                },
+            )
+
+        if priority_changed:
+            InvestigationAuditService.record_event(
+                event_type=InvestigationAuditEvent.EventType.COMPLAINT_PRIORITY_CHANGED,
+                summary=f"Complaint priority changed ({old_priority} -> {complaint.priority}).",
+                food_report=complaint.food_report,
+                complaint=complaint,
+                actor=actor,
+                metadata={
+                    "complaint_id": complaint.pk,
+                    "from_priority": old_priority,
+                    "to_priority": complaint.priority,
+                },
+            )
+
+        if status_changed and complaint.customer_id is not None:
             from notifications.models import Notification
             from notifications.services import NotificationService
             NotificationService().notify(
@@ -183,6 +261,13 @@ class ComplaintService:
                     f"{complaint.get_status_display()}."
                 ),
                 related_complaint=complaint,
+            )
+
+        if status_changed and current_status == Complaint.Status.RESOLVED:
+            from notifications.services import NotificationService
+            resolved_complaint_id = complaint.pk
+            transaction.on_commit(
+                lambda cid=resolved_complaint_id: NotificationService().send_complaint_resolved_sms(cid)
             )
 
         return complaint

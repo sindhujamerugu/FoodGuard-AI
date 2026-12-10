@@ -14,6 +14,7 @@ Responsibilities
 No AI logic. No notification logic. No translation logic.
 """
 
+from django.db import transaction
 from django.utils import timezone
 
 from complaints.models import Complaint
@@ -74,6 +75,7 @@ class EscalationService:
     # Creation
     # ------------------------------------------------------------------
 
+    @transaction.atomic
     def create(
         self,
         *,
@@ -96,6 +98,23 @@ class EscalationService:
             reason=reason,
             original_language=requesting_user.preferred_language,
             status=Escalation.Status.PENDING,
+        )
+
+        from investigations.models import InvestigationAuditEvent
+        from investigations.services import InvestigationAuditService
+        InvestigationAuditService.record_event(
+            event_type=InvestigationAuditEvent.EventType.ESCALATION_CREATED,
+            summary=f"Internal escalation created ({escalation.escalation_level}).",
+            food_report=complaint.food_report,
+            complaint=complaint,
+            actor=requesting_user,
+            metadata={
+                "escalation_id": escalation.pk,
+                "escalation_level": escalation.escalation_level,
+                "status": escalation.status,
+                "reason": escalation.reason,
+                "dedup_key": f"escalation_created:{escalation.pk}",
+            },
         )
 
         from notifications.models import Notification
@@ -121,7 +140,15 @@ class EscalationService:
     # Update
     # ------------------------------------------------------------------
 
-    def update(self, escalation: Escalation, validated_data: dict) -> Escalation:
+    @transaction.atomic
+    def update(self, escalation: Escalation, validated_data: dict, actor=None) -> Escalation:
+        if escalation.status == Escalation.Status.CLOSED:
+            raise EscalationError(
+                "Escalation is in terminal status 'CLOSED' and cannot be modified."
+            )
+
+        old_status = escalation.status
+        old_level = escalation.escalation_level
         new_status = validated_data.get("status")
         if new_status and new_status != escalation.status:
             self._check_status_transition(escalation.status, new_status)
@@ -141,6 +168,23 @@ class EscalationService:
             escalation.resolved_at = None
 
         escalation.save()
+
+        from investigations.models import InvestigationAuditEvent
+        from investigations.services import InvestigationAuditService
+        InvestigationAuditService.record_event(
+            event_type=InvestigationAuditEvent.EventType.ESCALATION_UPDATED,
+            summary=f"Internal escalation updated ({old_status} -> {escalation.status}).",
+            food_report=escalation.complaint.food_report,
+            complaint=escalation.complaint,
+            actor=actor,
+            metadata={
+                "escalation_id": escalation.pk,
+                "from_status": old_status,
+                "to_status": escalation.status,
+                "from_level": old_level,
+                "to_level": escalation.escalation_level,
+            },
+        )
 
         from notifications.models import Notification
         from notifications.services import NotificationService

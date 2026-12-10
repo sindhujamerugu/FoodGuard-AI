@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/Button'
 import { useAuth } from '@/context/AuthContext'
 import { useTranslation } from '@/i18n/LanguageContext'
 import { registerSchema, type RegisterFormValues } from '@/lib/schemas'
-import { NATIVE_LANGUAGE_LABELS } from '@/types/user'
+import { NATIVE_LANGUAGE_LABELS, type LanguageCode } from '@/types/user'
 import { toApiError } from '@/types/errors'
 
 export default function Register() {
@@ -21,11 +21,12 @@ export default function Register() {
   const {
     register,
     handleSubmit,
-    reset,
-    formState: { errors, isSubmitting },
+    setValue,
+    formState: { errors, isSubmitting, dirtyFields },
   } = useForm<RegisterFormValues>({
     resolver: zodResolver(registerSchema),
-    // Strictly initialize all user fields to empty strings — no prefill
+    mode: 'onSubmit',
+    reValidateMode: 'onChange',
     defaultValues: {
       first_name: '',
       last_name: '',
@@ -36,23 +37,23 @@ export default function Register() {
     },
   })
 
-  // Explicitly reset on mount or when language changes
   useEffect(() => {
-    reset({
-      first_name: '',
-      last_name: '',
-      email: '',
-      password: '',
-      phone: '',
-      preferred_language: language,
-    })
-  }, [reset, language])
+    if (!dirtyFields.preferred_language) {
+      setValue('preferred_language', language)
+    }
+  }, [language, dirtyFields.preferred_language, setValue])
 
   async function onSubmit(values: RegisterFormValues) {
     setFormError(null)
     try {
-      await registerUser(values)
-      // Navigate to login with accountCreated indicator, but NEVER pass user credentials or email
+      await registerUser({
+        email: values.email,
+        password: values.password,
+        first_name: values.first_name,
+        last_name: values.last_name,
+        phone: values.phone || '',
+        preferred_language: (values.preferred_language || 'en') as LanguageCode,
+      })
       navigate('/login', { replace: true, state: { accountCreated: true } })
     } catch (error) {
       setFormError(toApiError(error).message)

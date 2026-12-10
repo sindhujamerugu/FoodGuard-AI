@@ -44,6 +44,8 @@ function fakeReport(id: number, title: string): FoodReport {
     title,
     description: 'x',
     image: null,
+    location_lat: null,
+    location_lng: null,
     status: 'DRAFT',
     priority: 'LOW',
     created_at: '2026-01-01T00:00:00Z',
@@ -111,7 +113,7 @@ describe('ReportsList — UI states', () => {
     })
     renderList()
     const { default: userEvent } = await import('@testing-library/user-event')
-    await userEvent.selectOptions(screen.getByLabelText(/filter by status/i), 'RESOLVED')
+    await userEvent.click(screen.getByRole('tab', { name: 'Resolved' }))
     expect(screen.getByText('No reports match this filter')).toBeInTheDocument()
     expect(screen.queryByText('No food safety reports yet')).not.toBeInTheDocument()
   })

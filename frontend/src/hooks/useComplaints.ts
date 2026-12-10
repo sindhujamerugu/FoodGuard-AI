@@ -35,6 +35,7 @@ export function useUpdateComplaint(id: number) {
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.complaints.detail(id), updated)
       void queryClient.invalidateQueries({ queryKey: queryKeys.complaints.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.investigations.all })
     },
   })
 }

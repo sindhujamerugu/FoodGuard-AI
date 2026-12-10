@@ -136,6 +136,12 @@ class FoodReport(models.Model):
     )
 
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    submitted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        verbose_name="submitted at",
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     # ------------------------------------------------------------------

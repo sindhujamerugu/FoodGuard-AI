@@ -324,3 +324,24 @@ class TestAnalyzeEndpoint(APITestCase):
         data = resp.json()
         for forbidden in ["password", "secret_key", "token", "hash"]:
             self.assertNotIn(forbidden, data)
+
+
+@override_settings(MEDIA_ROOT=TEMP_MEDIA)
+class TestStageAAIHardening(APITestCase):
+    """Stage A tests covering H1 null customer notification safety."""
+
+    def test_h1_null_customer_ai_analysis_succeeds(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        restaurant = make_restaurant()
+        report = FoodReport.objects.create(
+            customer=None,
+            restaurant=restaurant,
+            title="Null customer report",
+            description="Checking AI null-customer guard.",
+            image=SimpleUploadedFile("test.png", make_png_bytes(), content_type="image/png"),
+            status=FoodReport.Status.SUBMITTED,
+        )
+        with _force_mock_mode():
+            analysis = AIAnalysisService().analyze_food_report(report)
+        self.assertEqual(analysis.status, AIAnalysis.Status.COMPLETED)

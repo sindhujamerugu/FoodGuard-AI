@@ -54,25 +54,41 @@ from food_safety_officers.services import (
     escalate_assignment,
     place_on_hold,
     resume_from_hold,
+    update_assignment_details,
 )
 from users.models import User
 
 
 # ── Customer-facing views ─────────────────────────────────────────────────────
 
+def _can_view_complaint_escalation(user, complaint: Complaint) -> bool:
+    """Only complaint owner, owning restaurant owner, reviewer, or admin may view."""
+    if user.role in (User.Role.ADMIN, User.Role.REVIEWER):
+        return True
+    if user.role == User.Role.CUSTOMER:
+        return complaint.customer_id == user.pk
+    if user.role == User.Role.RESTAURANT_USER:
+        return (
+            complaint.restaurant_id is not None
+            and complaint.restaurant.owner_id == user.pk
+        )
+    return False
+
+
 class ComplaintAssignmentPublicView(APIView):
     """
     GET /api/v1/officer-assignments/<complaint_id>/
-    Returns the active assignment for the complaint — customer's own only.
+    Returns the active assignment for the complaint — authorized viewers only.
     Does NOT expose investigation_notes.
     """
     permission_classes = [IsAuthenticated]
 
     def get(self, request: Request, complaint_id: int) -> Response:
-        complaint = get_object_or_404(Complaint, pk=complaint_id)
-        # Customers see only their own complaints
-        if (request.user.role == User.Role.CUSTOMER and
-                complaint.customer_id != request.user.pk):
+        complaint = get_object_or_404(
+            Complaint.objects.select_related("restaurant"),
+            pk=complaint_id,
+        )
+        if not _can_view_complaint_escalation(request.user, complaint):
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
 
         assignment = (
@@ -101,9 +117,11 @@ class ComplaintEscalationEventsPublicView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request: Request, complaint_id: int) -> Response:
-        complaint = get_object_or_404(Complaint, pk=complaint_id)
-        if (request.user.role == User.Role.CUSTOMER and
-                complaint.customer_id != request.user.pk):
+        complaint = get_object_or_404(
+            Complaint.objects.select_related("restaurant"),
+            pk=complaint_id,
+        )
+        if not _can_view_complaint_escalation(request.user, complaint):
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
 
         events = (
@@ -238,8 +256,7 @@ class AdminAssignmentDetailView(APIView):
 
     def patch(self, request, pk):
         assignment = self._get(pk)
-        # Officers may only update their own assignments unless ADMIN
-        if (request.user.role not in (User.Role.ADMIN, User.Role.REVIEWER)):
+        if request.user.role not in (User.Role.ADMIN, User.Role.REVIEWER):
             return Response({"detail": "Forbidden."}, status=status.HTTP_403_FORBIDDEN)
         allowed_fields = {"status", "investigation_notes", "action_taken"}
         attempted_forbidden = set(request.data.keys()) - allowed_fields
@@ -251,8 +268,24 @@ class AdminAssignmentDetailView(APIView):
         ser = OfficerAssignmentAdminSerializer(assignment, data=request.data, partial=True)
         if not ser.is_valid():
             return Response(ser.errors, status=status.HTTP_400_BAD_REQUEST)
-        ser.save()
-        return Response(ser.data)
+        try:
+            updated = update_assignment_details(
+                assignment,
+                validated_data=ser.validated_data,
+                performed_by=request.user,
+            )
+        except OfficerAssignmentError as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(OfficerAssignmentAdminSerializer(updated).data)
+
+
+def _extract_reason(request: Request, default: str) -> str:
+    if "reason" not in request.data:
+        return default
+    raw = request.data.get("reason")
+    if not isinstance(raw, str) or not raw.strip():
+        raise OfficerAssignmentError("'reason' must be a non-empty string.")
+    return raw.strip()
 
 
 class AdminAssignmentHoldView(APIView):
@@ -261,8 +294,8 @@ class AdminAssignmentHoldView(APIView):
 
     def post(self, request, pk):
         assignment = get_object_or_404(OfficerComplaintAssignment, pk=pk)
-        reason = request.data.get("reason", "Administrative hold.")
         try:
+            reason = _extract_reason(request, "Administrative hold.")
             assignment = place_on_hold(assignment, reason=reason, performed_by=request.user)
         except OfficerAssignmentError as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -288,8 +321,8 @@ class AdminManualEscalateView(APIView):
 
     def post(self, request, pk):
         assignment = get_object_or_404(OfficerComplaintAssignment, pk=pk)
-        reason = request.data.get("reason", "Manual administrative escalation.")
         try:
+            reason = _extract_reason(request, "Manual administrative escalation.")
             new_assignment = escalate_assignment(
                 assignment,
                 reason=reason,

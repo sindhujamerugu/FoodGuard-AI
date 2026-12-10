@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { LanguageProvider, useLanguage } from '@/i18n/LanguageContext'
+import { createTestQueryClient } from '@/test/testUtils'
 import Profile from './Profile'
 import type { User } from '@/types/user'
 import { authApi } from '@/api/auth'
@@ -38,9 +40,12 @@ vi.mock('@/api/auth', () => ({
 }))
 
 describe('Profile Page & Customer Profile Completion', () => {
+  let queryClient = createTestQueryClient()
+
   beforeEach(() => {
     localStorage.clear()
     vi.clearAllMocks()
+    queryClient = createTestQueryClient()
     mockUser = {
       id: 1,
       first_name: 'Ragamala',
@@ -60,20 +65,21 @@ describe('Profile Page & Customer Profile Completion', () => {
 
   it('renders the complete SaaS profile layout with header, personal info, and account details', () => {
     render(
-      <MemoryRouter>
-        <LanguageProvider>
-          <Profile />
-        </LanguageProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <LanguageProvider>
+            <Profile />
+          </LanguageProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
 
     // Page Header
     expect(screen.getAllByText('Profile').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText('View your account information and profile details.')).toBeInTheDocument()
 
     // Profile Header Card
     expect(screen.getAllByText('RN').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByRole('heading', { level: 2, name: 'Ragamala Nasani' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Ragamala Nasani' })).toBeInTheDocument()
     expect(screen.getAllByText('Active').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole('button', { name: /Edit Profile/i })).toBeInTheDocument()
 
@@ -81,7 +87,7 @@ describe('Profile Page & Customer Profile Completion', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Personal information' })).toBeInTheDocument()
     expect(screen.getByText('Full name')).toBeInTheDocument()
     expect(screen.getByText('Email')).toBeInTheDocument()
-    expect(screen.getByText('ragamalanasani@gmail.com')).toBeInTheDocument()
+    expect(screen.getAllByText('ragamalanasani@gmail.com').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('Phone')).toBeInTheDocument()
     expect(screen.getByText('Not provided')).toBeInTheDocument()
     expect(screen.getByText('Role')).toBeInTheDocument()
@@ -101,11 +107,13 @@ describe('Profile Page & Customer Profile Completion', () => {
     mockUser.phone = '+91 9876543210'
 
     render(
-      <MemoryRouter>
-        <LanguageProvider>
-          <Profile />
-        </LanguageProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <LanguageProvider>
+            <Profile />
+          </LanguageProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
 
     expect(screen.getByText('+91 9876543210')).toBeInTheDocument()
@@ -116,33 +124,39 @@ describe('Profile Page & Customer Profile Completion', () => {
     // 1. Restaurant Partner
     mockUser.role = 'RESTAURANT_USER'
     const { rerender } = render(
-      <MemoryRouter>
-        <LanguageProvider>
-          <Profile />
-        </LanguageProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <LanguageProvider>
+            <Profile />
+          </LanguageProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
     expect(screen.getAllByText('Restaurant').length).toBeGreaterThanOrEqual(1)
 
     // 2. Reviewer
     mockUser.role = 'REVIEWER'
     rerender(
-      <MemoryRouter>
-        <LanguageProvider>
-          <Profile />
-        </LanguageProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <LanguageProvider>
+            <Profile />
+          </LanguageProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
     expect(screen.getAllByText('Reviewer').length).toBeGreaterThanOrEqual(1)
 
     // 3. Admin
     mockUser.role = 'ADMIN'
     rerender(
-      <MemoryRouter>
-        <LanguageProvider>
-          <Profile />
-        </LanguageProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <LanguageProvider>
+            <Profile />
+          </LanguageProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
     expect(screen.getAllByText('Admin').length).toBeGreaterThanOrEqual(1)
   })
@@ -150,11 +164,13 @@ describe('Profile Page & Customer Profile Completion', () => {
   it('opens edit dialog with prefilled data and cancel button discards changes', async () => {
     const user = userEvent.setup()
     render(
-      <MemoryRouter>
-        <LanguageProvider>
-          <Profile />
-        </LanguageProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <LanguageProvider>
+            <Profile />
+          </LanguageProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
 
     // Open edit dialog
@@ -188,18 +204,20 @@ describe('Profile Page & Customer Profile Completion', () => {
     })
 
     // Profile page still displays original name
-    expect(screen.getByRole('heading', { level: 2, name: 'Ragamala Nasani' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Ragamala Nasani' })).toBeInTheDocument()
     expect(vi.mocked(authApi.updateProfile)).not.toHaveBeenCalled()
   })
 
   it('displays inline validation errors when required fields are blank or invalid', async () => {
     const user = userEvent.setup()
     render(
-      <MemoryRouter>
-        <LanguageProvider>
-          <Profile />
-        </LanguageProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <LanguageProvider>
+            <Profile />
+          </LanguageProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
 
     await user.click(screen.getByRole('button', { name: /Edit Profile/i }))
@@ -236,11 +254,13 @@ describe('Profile Page & Customer Profile Completion', () => {
     vi.mocked(authApi.updateProfile).mockResolvedValueOnce(updatedUser)
 
     const { rerender } = render(
-      <MemoryRouter>
-        <LanguageProvider>
-          <Profile />
-        </LanguageProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <LanguageProvider>
+            <Profile />
+          </LanguageProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
 
     await user.click(screen.getByRole('button', { name: /Edit Profile/i }))
@@ -283,13 +303,15 @@ describe('Profile Page & Customer Profile Completion', () => {
 
     // Rerender reflects updated user
     rerender(
-      <MemoryRouter>
-        <LanguageProvider>
-          <Profile />
-        </LanguageProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <LanguageProvider>
+            <Profile />
+          </LanguageProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
-    expect(screen.getByRole('heading', { level: 2, name: 'Priya Reddy' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Priya Reddy' })).toBeInTheDocument()
     expect(screen.getByText('+91 9876543210')).toBeInTheDocument()
   })
 
@@ -304,11 +326,13 @@ describe('Profile Page & Customer Profile Completion', () => {
     })
 
     render(
-      <MemoryRouter>
-        <LanguageProvider>
-          <Profile />
-        </LanguageProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <LanguageProvider>
+            <Profile />
+          </LanguageProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
 
     await user.click(screen.getByRole('button', { name: /Edit Profile/i }))
@@ -325,11 +349,13 @@ describe('Profile Page & Customer Profile Completion', () => {
   it('ensures email and role remain strictly read-only in both page and edit modal', async () => {
     const user = userEvent.setup()
     render(
-      <MemoryRouter>
-        <LanguageProvider>
-          <Profile />
-        </LanguageProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <LanguageProvider>
+            <Profile />
+          </LanguageProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
 
     // Open edit dialog
@@ -360,9 +386,11 @@ describe('Profile Page & Customer Profile Completion', () => {
     }
 
     render(
-      <LanguageProvider>
-        <LanguageSwitcherProbe />
-      </LanguageProvider>,
+      <QueryClientProvider client={queryClient}>
+        <LanguageProvider>
+          <LanguageSwitcherProbe />
+        </LanguageProvider>
+      </QueryClientProvider>,
     )
 
     // Default English

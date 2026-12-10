@@ -150,7 +150,10 @@ class ComplaintDetailView(APIView):
             )
 
         serializer = ComplaintUpdateSerializer(
-            complaint, data=request.data, partial=True
+            complaint,
+            data=request.data,
+            partial=True,
+            context={"request": request},
         )
         if not serializer.is_valid():
             return Response(

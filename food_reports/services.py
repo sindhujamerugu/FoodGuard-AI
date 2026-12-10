@@ -13,6 +13,8 @@ import io
 import os
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from PIL import Image, UnidentifiedImageError
 
@@ -139,6 +141,7 @@ class FoodReportSubmissionService:
     # Public API
     # ------------------------------------------------------------------
 
+    @transaction.atomic
     def submit(self) -> FoodReport:
         """
         Validate and transition the report from DRAFT to SUBMITTED.
@@ -152,7 +155,24 @@ class FoodReportSubmissionService:
         self._check_image_present()
 
         self.report.status = FoodReport.Status.SUBMITTED
-        self.report.save(update_fields=["status", "updated_at"])
+        self.report.submitted_at = timezone.now()
+        self.report.save(update_fields=["status", "submitted_at", "updated_at"])
+
+        from investigations.models import InvestigationAuditEvent
+        from investigations.services import InvestigationAuditService
+
+        InvestigationAuditService.record_event(
+            event_type=InvestigationAuditEvent.EventType.REPORT_SUBMITTED,
+            summary="Food safety report submitted for review.",
+            food_report=self.report,
+            actor=self.user,
+            metadata={
+                "from_status": FoodReport.Status.DRAFT,
+                "to_status": FoodReport.Status.SUBMITTED,
+                "submitted_at": self.report.submitted_at.isoformat(),
+                "dedup_key": f"report_submitted:{self.report.pk}",
+            },
+        )
 
         from notifications.models import Notification
         from notifications.services import NotificationService

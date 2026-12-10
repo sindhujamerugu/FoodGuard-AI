@@ -43,6 +43,9 @@ urlpatterns = [
     # Complaint endpoints: /api/v1/complaints/
     path("api/v1/complaints/", include("complaints.urls", namespace="complaints")),
 
+    # Restaurant Owner complaint endpoints: /api/v1/restaurant-complaints/
+    path("api/v1/restaurant-complaints/", include("complaints.owner_urls", namespace="owner_complaints")),
+
     # Escalation endpoints: /api/v1/escalations/
     path("api/v1/escalations/", include("escalation.urls", namespace="escalation")),
 
@@ -57,6 +60,9 @@ urlpatterns = [
 
     # Food Safety Officers (Prototype): /api/v1/
     path("api/v1/", include("food_safety_officers.urls", namespace="food_safety_officers")),
+
+    # Investigation & Evidence Traceability Workspace: /api/v1/investigations/
+    path("api/v1/investigations/", include("investigations.urls", namespace="investigations")),
 ]
 
 # Serve uploaded media files. Always on in development (DEBUG=True); in

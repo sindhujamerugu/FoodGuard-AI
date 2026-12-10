@@ -90,7 +90,11 @@ class AIAnalysisService:
     the API layer, serializers, and tests unchanged.
     """
 
-    def analyze_food_report(self, food_report: FoodReport) -> AIAnalysis:
+    def analyze_food_report(self, food_report: FoodReport, triggered_by=None) -> AIAnalysis:
+        from django.db import transaction
+        from investigations.models import InvestigationAuditEvent
+        from investigations.services import InvestigationAuditService
+
         self._validate(food_report)
 
         analysis, _ = AIAnalysis.objects.update_or_create(
@@ -100,24 +104,46 @@ class AIAnalysisService:
 
         try:
             result = self._run_analysis(food_report)
-            analysis.status      = AIAnalysis.Status.COMPLETED
-            analysis.risk        = result["risk"]
-            analysis.confidence  = result["confidence"]
-            analysis.concerns    = result["concerns"]
-            analysis.message     = result["message"]
-            analysis.model_name  = result["model_name"]
-            analysis.model_version = result["model_version"]
-            analysis.analyzed_at = timezone.now()
-            analysis.save()
+            with transaction.atomic():
+                analysis.status      = AIAnalysis.Status.COMPLETED
+                analysis.risk        = result["risk"]
+                analysis.confidence  = result["confidence"]
+                analysis.concerns    = result["concerns"]
+                analysis.message     = result["message"]
+                analysis.model_name  = result["model_name"]
+                analysis.model_version = result["model_version"]
+                analysis.analyzed_at = timezone.now()
+                analysis.save()
 
-            from notifications.models import Notification
-            from notifications.services import NotificationService
-            NotificationService().notify(
-                recipient=food_report.customer,
-                event_type=Notification.EventType.AI_ANALYSIS_COMPLETED,
-                message=f"AI analysis is ready for your report \"{food_report.title}\".",
-                related_report=food_report,
-            )
+                InvestigationAuditService.record_event(
+                    event_type=InvestigationAuditEvent.EventType.AI_ASSESSMENT_COMPLETED,
+                    summary=f"Preliminary AI assessment completed ({analysis.risk}).",
+                    food_report=food_report,
+                    actor=triggered_by,
+                    metadata={
+                        "analysis_id": analysis.pk,
+                        "status": analysis.status,
+                        "risk": analysis.risk,
+                        "confidence": str(analysis.confidence),
+                        "concerns": list(analysis.concerns or []),
+                        "model_name": analysis.model_name,
+                        "model_version": analysis.model_version,
+                        "dedup_key": (
+                            f"ai_analysis:{analysis.pk}:{analysis.status}:"
+                            f"{analysis.analyzed_at.isoformat()}"
+                        ),
+                    },
+                )
+
+            if food_report.customer_id is not None:
+                from notifications.models import Notification
+                from notifications.services import NotificationService
+                NotificationService().notify(
+                    recipient=food_report.customer,
+                    event_type=Notification.EventType.AI_ANALYSIS_COMPLETED,
+                    message=f"AI analysis is ready for your report \"{food_report.title}\".",
+                    related_report=food_report,
+                )
         except Exception as exc:
             # Log full detail server-side only — never expose internal
             # exception text, file paths, or stack traces to the API client
@@ -129,9 +155,22 @@ class AIAnalysisService:
                 "AI analysis could not be completed due to an internal error. "
                 "Please try again later."
             )
-            analysis.status  = AIAnalysis.Status.FAILED
-            analysis.message = safe_message
-            analysis.save()
+            with transaction.atomic():
+                analysis.status  = AIAnalysis.Status.FAILED
+                analysis.message = safe_message
+                analysis.save()
+
+                InvestigationAuditService.record_event(
+                    event_type=InvestigationAuditEvent.EventType.AI_ASSESSMENT_FAILED,
+                    summary="Preliminary AI assessment failed.",
+                    food_report=food_report,
+                    actor=triggered_by,
+                    metadata={
+                        "analysis_id": analysis.pk,
+                        "status": analysis.status,
+                        "error_type": type(exc).__name__,
+                    },
+                )
             raise AnalysisError(safe_message) from exc
 
         return analysis

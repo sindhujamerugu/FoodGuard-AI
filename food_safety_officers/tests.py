@@ -485,3 +485,113 @@ class TestFinalLevel(TestCase):
         events_after = EscalationEvent.objects.filter(complaint=self.complaint).count()
         self.assertIsNone(result, "Should return None at final level")
         self.assertGreater(events_after, events_before, "Audit event must still be recorded")
+
+
+class TestStageAHardening(TestCase):
+    """Stage A tests covering C2, H2, and M1 fixes."""
+
+    def setUp(self):
+        self.levels = _make_levels(2)
+        self.admin = _make_user("stagea_admin@test.com", User.Role.ADMIN)
+        self.reviewer = _make_user("stagea_reviewer@test.com", User.Role.REVIEWER)
+        self.officer = _make_officer(self.reviewer, self.levels[0], "Inspector L1")
+        self.owner_a = _make_user("owner_a@test.com", User.Role.RESTAURANT_USER)
+        self.owner_b = _make_user("owner_b@test.com", User.Role.RESTAURANT_USER)
+        self.customer = _make_user("stagea_cust@test.com", User.Role.CUSTOMER)
+
+        self.restaurant_a = Restaurant.objects.create(
+            name="Rest A", address="1 A St", city="Hyd",
+            state="TS", pincode="500001", owner=self.owner_a,
+        )
+        self.restaurant_b = Restaurant.objects.create(
+            name="Rest B", address="2 B St", city="Hyd",
+            state="TS", pincode="500002", owner=self.owner_b,
+        )
+        RestaurantOfficerMapping.objects.create(
+            restaurant=self.restaurant_a, level_1_officer=self.officer,
+        )
+        self.complaint_a = _make_complaint(self.customer, self.restaurant_a)
+        self.assignment_a = assign_complaint(self.complaint_a)
+        self.complaint_b = _make_complaint(self.customer, self.restaurant_b)
+
+    def test_c2_restaurant_owner_scoped_to_own_restaurant(self):
+        client_a = APIClient()
+        client_a.force_authenticate(user=self.owner_a)
+        self.assertEqual(
+            client_a.get(f"/api/v1/officer-assignments/{self.complaint_a.id}/").status_code,
+            200,
+        )
+        self.assertEqual(
+            client_a.get(f"/api/v1/escalation-events/{self.complaint_a.id}/").status_code,
+            200,
+        )
+
+        client_b = APIClient()
+        client_b.force_authenticate(user=self.owner_b)
+        self.assertEqual(
+            client_b.get(f"/api/v1/officer-assignments/{self.complaint_a.id}/").status_code,
+            404,
+        )
+        self.assertEqual(
+            client_b.get(f"/api/v1/escalation-events/{self.complaint_a.id}/").status_code,
+            404,
+        )
+
+    def test_h2_inactive_assignment_cannot_be_escalated(self):
+        escalate_assignment(self.assignment_a, reason="First escalation")
+        self.assignment_a.refresh_from_db()
+        self.assertEqual(
+            self.assignment_a.status,
+            OfficerComplaintAssignment.AssignmentStatus.ESCALATED,
+        )
+        with self.assertRaises(OfficerAssignmentError):
+            escalate_assignment(self.assignment_a, reason="Duplicate stale escalate")
+
+    def test_h2_null_reason_returns_400(self):
+        client = APIClient()
+        client.force_authenticate(user=self.admin)
+        hold_resp = client.post(
+            f"/api/v1/officer-assignments/admin/{self.assignment_a.id}/hold/",
+            data={"reason": None},
+            format="json",
+        )
+        self.assertEqual(hold_resp.status_code, 400)
+
+        esc_resp = client.post(
+            f"/api/v1/officer-assignments/admin/{self.assignment_a.id}/escalate/",
+            data={"reason": None},
+            format="json",
+        )
+        self.assertEqual(esc_resp.status_code, 400)
+
+    def test_h2_m1_assignment_patch_validates_transitions_and_terminal_lock(self):
+        client = APIClient()
+        client.force_authenticate(user=self.admin)
+
+        # Invalid direct ESCALATED transition rejected
+        bad_esc = client.patch(
+            f"/api/v1/officer-assignments/admin/{self.assignment_a.id}/",
+            data={"status": OfficerComplaintAssignment.AssignmentStatus.ESCALATED},
+            format="json",
+        )
+        self.assertEqual(bad_esc.status_code, 400)
+
+        # Valid resolution populates resolved_at and blocks subsequent edits
+        resolve_resp = client.patch(
+            f"/api/v1/officer-assignments/admin/{self.assignment_a.id}/",
+            data={
+                "status": OfficerComplaintAssignment.AssignmentStatus.RESOLVED,
+                "action_taken": "Verified deep cleaning.",
+            },
+            format="json",
+        )
+        self.assertEqual(resolve_resp.status_code, 200)
+        self.assignment_a.refresh_from_db()
+        self.assertIsNotNone(self.assignment_a.resolved_at)
+
+        locked_resp = client.patch(
+            f"/api/v1/officer-assignments/admin/{self.assignment_a.id}/",
+            data={"investigation_notes": "Late tamper attempt"},
+            format="json",
+        )
+        self.assertEqual(locked_resp.status_code, 400)

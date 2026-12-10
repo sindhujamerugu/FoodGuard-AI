@@ -7,6 +7,11 @@ export const queryKeys = {
     all: ['complaints'] as const,
     detail: (id: number) => ['complaints', id] as const,
   },
+  ownerComplaints: {
+    all: ['owner-complaints'] as const,
+    detail: (id: number) => ['owner-complaints', id] as const,
+    response: (id: number) => ['owner-complaints', id, 'response'] as const,
+  },
   restaurants: {
     all: ['restaurants'] as const,
     detail: (id: number) => ['restaurants', id] as const,
@@ -31,5 +36,10 @@ export const queryKeys = {
   },
   auth: {
     profile: ['auth', 'profile'] as const,
+  },
+  investigations: {
+    all: ['investigations'] as const,
+    byReport: (reportId: number) => ['investigations', 'report', reportId] as const,
+    byComplaint: (complaintId: number) => ['investigations', 'complaint', complaintId] as const,
   },
 }

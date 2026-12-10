@@ -21,6 +21,7 @@ import {
   useMarkNotificationRead,
   useNotifications,
 } from '@/hooks/useNotifications'
+import { useAuth } from '@/context/AuthContext'
 import { useTranslation } from '@/i18n/LanguageContext'
 import { cn } from '@/lib/cn'
 import type { Notification, NotificationEventType } from '@/types/notification'
@@ -40,6 +41,9 @@ function eventIcon(type: NotificationEventType) {
     case 'ESCALATION_CREATED':
     case 'ESCALATION_UPDATED':
       return TrendingUp
+    case 'RESTAURANT_CLAIM_APPROVED':
+    case 'RESTAURANT_CLAIM_REJECTED':
+      return ShieldAlert
     default:
       return Bell
   }
@@ -52,6 +56,8 @@ function eventTone(type: NotificationEventType): 'primary' | 'warning' | 'succes
     case 'ESCALATION_UPDATED': return 'warning'
     case 'REPORT_STATUS_CHANGED': return 'info'
     case 'COMPLAINT_STATUS_CHANGED': return 'info'
+    case 'RESTAURANT_CLAIM_APPROVED': return 'success'
+    case 'RESTAURANT_CLAIM_REJECTED': return 'danger'
     default: return 'primary'
   }
 }
@@ -84,6 +90,7 @@ function relativeTime(dateStr: string, language: string): string {
 // ── NotificationItem ──────────────────────────────────────────────────────────
 
 function NotificationItem({ notification }: { notification: Notification }) {
+  const { user } = useAuth()
   const t      = useTranslation()
   const nav    = useNavigate()
   const mark   = useMarkNotificationRead()
@@ -94,6 +101,15 @@ function NotificationItem({ notification }: { notification: Notification }) {
   function handleClick() {
     if (!notification.is_read) {
       mark.mutate(notification.id)
+    }
+    const isStaff = user?.role === 'REVIEWER' || user?.role === 'ADMIN'
+    if (isStaff) {
+      if (notification.related_complaint) {
+        nav(`/reviewer/investigations/complaints/${notification.related_complaint}`)
+      } else if (notification.related_report) {
+        nav(`/reviewer/investigations/reports/${notification.related_report}`)
+      }
+      return
     }
     if (notification.related_report) {
       nav(`/reports/${notification.related_report}`)

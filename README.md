@@ -1,8 +1,8 @@
 # 🛡️ FoodGuard AI
 
-**AI-powered food safety reporting and complaint management platform for the Indian market.**
+**AI-powered food safety reporting and complaint management platform.**
 
-Customers photograph food quality issues at restaurants, receive a preliminary AI visual assessment, and escalate through a structured formal complaint workflow — all served in 6 Indian languages.
+Customers photograph food quality issues at restaurants, receive a preliminary AI visual assessment, and escalate concerns through a structured complaint and review workflow — with a React + TypeScript frontend supporting 7 languages and a Django REST Framework + PostgreSQL backend.
 
 > ⚠️ **AI Disclaimer:** All AI results are a *preliminary visual assessment only*. They do **not** constitute scientific food-safety certification, proof of contamination, evidence of any regulatory violation, or medical/health advice.
 
@@ -10,33 +10,105 @@ Customers photograph food quality issues at restaurants, receive a preliminary A
 
 ## Table of Contents
 
-1. [Project Overview](#project-overview)
+1. [Completed Features Summary](#completed-features-summary)
 2. [Tech Stack](#tech-stack)
 3. [Architecture](#architecture)
-4. [Features Completed](#features-completed)
-5. [Django Apps](#django-apps)
-6. [API Reference](#api-reference)
-7. [AI / ML Pipeline](#ai--ml-pipeline)
-8. [Frontend](#frontend)
-9. [Data Pipeline](#data-pipeline)
-10. [Getting Started (Local Dev)](#getting-started-local-dev)
-11. [Environment Variables](#environment-variables)
+4. [Django Backend Apps](#django-backend-apps)
+5. [API Reference](#api-reference)
+6. [Frontend Application](#frontend-application)
+7. [AI / ML & Data Pipeline](#ai--ml--data-pipeline)
+8. [Multilingual Support](#multilingual-support)
+9. [Getting Started (Local Dev)](#getting-started-local-dev)
+10. [Environment Variables](#environment-variables)
+11. [Testing](#testing)
 12. [Deployment](#deployment)
-13. [Testing](#testing)
-14. [Project Structure](#project-structure)
-15. [Known Limitations & Roadmap](#known-limitations--roadmap)
+13. [Project Structure](#project-structure)
+14. [Known Limitations & Uncommitted Work](#known-limitations--uncommitted-work)
 
 ---
 
-## Project Overview
+## Completed Features Summary
 
-FoodGuard AI is a full-stack platform that enables:
+### 1. Authentication & Role-Based Access (`users`)
+- Custom email-based `User` model (`USERNAME_FIELD = "email"`, no username field) with 4 roles: `CUSTOMER`, `RESTAURANT_USER`, `REVIEWER`, `ADMIN`
+- JWT authentication via SimpleJWT (30-minute access token, 7-day refresh token with rotation and blacklisting)
+- Anonymous auth rate limiting (`10/min` on login/register via `ScopedRateThrottle`)
+- Profile read/update endpoint (`GET` / `PATCH /api/v1/auth/profile/`) including `preferred_language` sync
+- Management commands: `bootstrap_admin` (env-driven admin provisioning) and `create_dev_users`
 
-- **Customers** to submit food quality reports with photo evidence, receive an AI visual assessment (normal / spoilage indicator / mold-like growth), file formal complaints, and track resolution.
-- **Restaurant owners** to view and respond to complaints against their establishment.
-- **Reviewers / Admins** to manage the full complaint lifecycle, escalate cases, and view aggregated analytics.
+### 2. Restaurant Management & Ownership Claims (`restaurants`)
+- Restaurant directory with search (`?search=` across name, city, state) and duplicate detection on `(name, city)`
+- Role-protected CRUD (`is_verified` restricted to `REVIEWER` / `ADMIN`)
+- **Ownership claim workflow**: `UNCLAIMED → PENDING → CLAIMED`
+  - Restaurant users submit claims (`POST /api/v1/restaurants/<id>/claim/`)
+  - Reviewers/Admins approve or reject claims (`approve-claim/`, `reject-claim/`) with automatic customer/owner notifications
+- Public/authenticated restaurant rating summary (`GET /api/v1/restaurants/<restaurant_id>/rating/`)
+- Sample seeding via `seed_restaurants` management command
 
-The platform is designed for the Indian market with support for **English, Telugu, Hindi, Tamil, Kannada, and Marathi**.
+### 3. Food Safety Reports & Image Validation (`food_reports`)
+- Customer report lifecycle: `DRAFT → SUBMITTED → UNDER_REVIEW → RESOLVED / CLOSED`
+- Priorities: `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`
+- Image upload (JPEG/JPG/PNG, ≤5 MB app limit / 6 MB Django limit) validated by extension, content type, and Pillow readability verification
+- Randomized UUID filenames (`food_reports/<uuid>.<ext>`) to prevent sequential URL guessing
+- Editable/deletable only in `DRAFT` state; image required before `POST /submit/`
+
+### 4. Preliminary AI Visual Assessment (`ai_analysis`)
+- `OneToOneField` `AIAnalysis` record per `FoodReport` (idempotent update-or-create on re-analysis)
+- MobileNetV3-Small 3-class visual classifier (`normal`, `spoilage_indicator`, `mold_like_growth`)
+- Thread-safe singleton model loader with lazy PyTorch import (backend starts cleanly even without `torch` installed)
+- Confidence threshold (`AI_CONFIDENCE_THRESHOLD`, default `0.70`): predictions below threshold are forced to `HUMAN_REVIEW`
+- Automatic deterministic mock fallback when `model.pt` / `label_map.json` are absent
+- Risk mapping: `normal → LOW`, `spoilage_indicator → HIGH`, `mold_like_growth → HIGH`
+- Strict permission boundary: `RESTAURANT_USER` is explicitly denied AI analysis access
+
+### 5. Formal Complaints & Restaurant Owner Responses (`complaints`)
+- **Customer complaint filing**: one complaint per `FoodReport` (DB `UniqueConstraint`), only allowed against `SUBMITTED` reports
+- `customer`, `restaurant`, and `original_language` derived server-side from `request.user` and the linked report
+- Categories: `FOOD_QUALITY`, `SPOILAGE`, `FOREIGN_OBJECT`, `HYGIENE`, `TASTE_OR_ODOR`, `OTHER`
+- Lifecycle: `SUBMITTED → UNDER_REVIEW → RESOLVED → CLOSED` (with `UNDER_REVIEW → SUBMITTED` revert support)
+- **Restaurant Owner Complaint Portal** (`/api/v1/restaurant-complaints/`):
+  - Scoped strictly to `restaurant.owner == request.user`
+  - Excludes reviewer-only `resolution_notes` and customer PII (email/phone)
+  - `ComplaintResponse` model allowing verified owners to submit and update a response per complaint (`POST` / `PATCH /respond/`) without altering complaint status or priority
+
+### 6. Internal Escalation & Prototype Officer Routing (`escalation` & `food_safety_officers`)
+- **Standard internal escalation (`escalation`)**: 3-tier platform review (`LEVEL_1`, `LEVEL_2`, `LEVEL_3`), lifecycle `PENDING → IN_REVIEW → RESOLVED → CLOSED`, restricted to `REVIEWER` / `ADMIN`
+- **Prototype 5-level officer escalation workflow (`food_safety_officers`)**:
+  - Configurable `EscalationLevel`, designation-based `PrototypeOfficer`, `RestaurantOfficerMapping`, `OfficerComplaintAssignment` (`ASSIGNED`, `UNDER_INVESTIGATION`, `ACTION_TAKEN`, `ESCALATED`, `RESOLVED`, `ON_HOLD`), and append-only `EscalationEvent` audit log
+  - Hold/resume workflow that pauses deadlines and extends `effective_deadline` by `hold_duration_days`
+  - Management command `check_escalation_deadlines` (`--dry-run` supported) to escalate overdue assignments
+  - > ⚠️ **Prototype Disclaimer:** Internal workflow only — not connected to any real government authority or FSSAI official accounts.
+
+### 7. Customer Satisfaction Feedback & Moderation (`feedback`)
+- 1–5 star rating + verbatim comments for `RESOLVED` or `CLOSED` complaints (one feedback per complaint via DB `UniqueConstraint`)
+- Moderation workflow (`PENDING`, `APPROVED`, `REJECTED`) with admin/reviewer `PATCH /api/v1/feedback/<id>/moderate/`
+- Internal `moderation_note` never exposed to customers; customer notified on approval or rejection
+
+### 8. In-App Notifications (`notifications`)
+- Synchronous DB-backed notification rows (`GET /api/v1/notifications/`, `PATCH /api/v1/notifications/<id>/` to toggle `is_read`)
+- 14 event types covering reports, AI analyses, complaints, internal escalations, prototype officer assignments/escalations, feedback submissions/moderation, and restaurant claim decisions
+- Reviewer/Admin fan-out helper (`notify_reviewers_and_admins`)
+
+### 9. Platform Analytics (`analytics`)
+- `GET /api/v1/analytics/summary/` for `REVIEWER` / `ADMIN`
+- Direct PostgreSQL `Count` aggregations (reports by status/priority, complaints by status/priority, AI analyses by status/risk, restaurant totals and pending-verification count)
+
+### 10. Multilingual Architecture (`translation` + `frontend/src/i18n`)
+- 7 languages defined across User preferences and UI dictionaries: `en`, `te`, `hi`, `ta`, `kn`, `mr`, `ml`
+- `TranslationService` facade with `NullTranslationProvider` (`TRANSLATION_PROVIDER="none"`) returning `status="unavailable"` cleanly without fabricating translations
+- Static backend catalog (`translation/strings.py`) for fixed AI/notification system messages in `en`, `te`, `hi`
+- Frontend i18n with `467` translation keys in `en.ts`, `localStorage` persistence, and profile preference sync
+
+### 11. Frontend React SPA (`frontend`)
+- Role-guarded routing across Customer, Restaurant User, Reviewer, and Admin portals
+- **Customer pages**: Dashboard (welcome hero, stats, recent reports/complaints, notifications widget, quick actions, AI banner), Reports CRUD + Submit + AI Analysis view, 5-step Guided `ComplaintWizard` (with geolocation capture & image upload) + `ComplaintCreate`, Complaints list & detail timeline, Notifications page, Feedback form & `MyFeedback` history, Language Settings page
+- **Restaurant User pages**: Restaurant Dashboard (owned restaurants, pending/unclaimed claim modal), Create/Edit Restaurant, Restaurant Notifications (`RestaurantComplaintsList.tsx` component also implemented)
+- **Reviewer / Admin pages**: Reviewer Dashboard (unified priority queue, filters, recent activity), Reviewer Reports/Complaints/Restaurants management, dedicated `AdminDashboard` backed by `/api/v1/analytics/summary/`
+
+### 12. ML Training & Dataset Tooling (`src/ml`, `src/data`)
+- Full PyTorch training CLI (`src/ml/train.py`) & evaluator (`src/ml/evaluate.py`) using MobileNetV3-Small
+- Grouped stratified splitting by `item_id` (`src/ml/splitting.py`) and item-leakage checks (`src/data/dataset_tools/check_leakage.py`)
+- Synthetic geometric dataset generator (`src/data/synthetic/generate_dataset.py`) and dataset ingestion/manifest validation scripts (`src/data/dataset_tools/`)
 
 ---
 
@@ -46,450 +118,191 @@ The platform is designed for the Indian market with support for **English, Telug
 | Layer | Technology |
 |---|---|
 | Framework | Django 5.2.17 + Django REST Framework 3.17.1 |
-| Auth | SimpleJWT 5.5.1 (30-min access / 7-day refresh, rotation + blacklist) |
-| Database | PostgreSQL 16 |
-| Static files | WhiteNoise 6.11.0 |
-| WSGI | Gunicorn 23.0.0 |
-| API Docs | drf-spectacular 0.28.0 (OpenAPI / Swagger / ReDoc) |
-| Image processing | Pillow 11.3.0 |
-| CORS | django-cors-headers 4.9.0 |
+| Auth | `djangorestframework-simplejwt` 5.5.1 |
+| Database | PostgreSQL 16 (`psycopg2-binary` 2.9.10, `dj-database-url` 3.0.1) |
+| Static files | `whitenoise` 6.11.0 |
+| WSGI server | `gunicorn` 23.0.0 |
+| API Docs | `drf-spectacular` 0.28.0 (OpenAPI 3, Swagger UI, ReDoc) |
+| Image processing | `Pillow` 11.3.0 |
+| CORS | `django-cors-headers` 4.9.0 |
 
 ### AI / ML
 | Layer | Technology |
 |---|---|
-| Model architecture | MobileNetV3-Small (torchvision) |
-| Framework | PyTorch 2.14.0 (CPU) |
+| Model architecture | MobileNetV3-Small (`torchvision.models.mobilenet_v3_small`) |
+| Framework | PyTorch (optional at runtime; `requirements-render.txt` for production CPU inference) |
 | Classes | `normal`, `spoilage_indicator`, `mold_like_growth` |
-| Confidence threshold | 0.70 (configurable via env) |
-| Fallback | `HUMAN_REVIEW` result when model absent or confidence low |
+| Confidence threshold | `0.70` (`AI_CONFIDENCE_THRESHOLD`) |
+| Fallback | Deterministic `HUMAN_REVIEW` mock when model artifacts are absent |
 
 ### Frontend
 | Layer | Technology |
 |---|---|
-| Framework | React 19 + TypeScript 6.0 |
-| Build | Vite 8.3 |
-| Styling | Tailwind CSS 4.3 |
-| State / data | TanStack React Query 5 |
-| Forms | React Hook Form + Zod |
-| Routing | React Router 7 |
-| HTTP | Axios |
-| Testing | Vitest 5 + React Testing Library |
-| i18n | 6 language dictionaries, 288 keys each |
+| Framework | React 19.2.8 + TypeScript ~6.0.2 |
+| Build | Vite 8.3.0 |
+| Styling | Tailwind CSS 4.3.3 |
+| Server State | TanStack React Query 5.103.2 |
+| Forms & Validation | React Hook Form 7.88.0 + Zod 4.6.5 |
+| Routing | React Router DOM 7.18.4 |
+| HTTP Client | Axios 1.20.0 |
+| Testing | Vitest 5.0.2 + React Testing Library 16.3.3 |
 
 ---
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│                      Frontend (React SPA)                │
-│   Vite · React 19 · TypeScript · Tailwind · 6 languages │
-│                  Deployed on Vercel                      │
-└──────────────────────┬──────────────────────────────────┘
-                       │ REST API (JWT)
-┌──────────────────────▼──────────────────────────────────┐
-│               Django REST Framework Backend              │
-│  9 Django apps · OpenAPI docs · WhiteNoise static files  │
-│                  Deployed on Render                      │
-└───────┬───────────────────────────────┬─────────────────┘
-        │                               │
-┌───────▼───────┐          ┌────────────▼────────────┐
-│ PostgreSQL 16 │          │  AI Inference Engine     │
-│  (Render DB)  │          │  MobileNetV3-Small       │
-│               │          │  models/food_quality/    │
-└───────────────┘          └──────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│                   Frontend (React 19 SPA)                   │
+│  Vite · TypeScript · Tailwind · React Query · 7 Languages   │
+└──────────────────────────────┬──────────────────────────────┘
+                               │ REST API (JWT Bearer)
+┌──────────────────────────────▼──────────────────────────────┐
+│               Django 5.2 + DRF Backend (11 Apps)            │
+│  OpenAPI Docs · Rate Limiting · WhiteNoise · Role Guards    │
+└───────┬──────────────────────────────────────┬──────────────┘
+        │                                      │
+┌───────▼───────┐                    ┌─────────▼──────────┐
+│ PostgreSQL 16 │                    │ AI Inference Engine│
+│ (Port 5434    │                    │ MobileNetV3-Small  │
+│  local dev)   │                    │ (or mock fallback) │
+└───────────────┘                    └────────────────────┘
 ```
 
-### Service-Layer Pattern
-Every Django app with business logic uses a dedicated `services.py`. Views are thin wrappers that call services — they contain zero business logic. Key patterns:
-- **Server-side ownership derivation**: `customer`, `restaurant`, `original_language` are always derived from `request.user` — never accepted from client payload (prevents horizontal privilege escalation).
-- **Immutable fields**: `original_language` on Complaint/Escalation is set at creation and never overwritten.
-- **Mock fallback**: AI service automatically falls back to a mock result (`HUMAN_REVIEW`) when `model.pt` is absent — the entire API works without PyTorch installed.
-
 ---
 
-## Features Completed
+## Django Backend Apps
 
-### ✅ Authentication & User Management
-- Custom `User` model with email-based login (no username field)
-- 4 roles: `CUSTOMER`, `RESTAURANT_USER`, `REVIEWER`, `ADMIN`
-- JWT with access/refresh rotation and blacklisting
-- Rate-limited auth endpoints (10 req/min for anon)
-- Profile update (first/last name, phone, preferred language)
-- Bootstrap admin management command for zero-touch deploy
-
-### ✅ Restaurant Management
-- Full CRUD for restaurant listings
-- Claim workflow: `UNCLAIMED → PENDING → CLAIMED`
-- Verification by REVIEWER/ADMIN (`is_verified`)
-- Seeded dev data via management command
-
-### ✅ Food Safety Reports (Core Workflow)
-- Report creation with image upload (JPEG/PNG, ≤5 MB)
-- 4-stage image validation: extension → MIME type → size → Pillow `verify()` (corruption/spoofing guard)
-- State machine: `DRAFT → SUBMITTED → UNDER_REVIEW → RESOLVED / CLOSED`
-- UUID-based image filenames for unguessable URLs
-- Priority system: `LOW / MEDIUM / HIGH / CRITICAL`
-
-### ✅ AI Visual Assessment
-- MobileNetV3-Small trained on 3-class food quality dataset
-- Thread-safe singleton model loader (double-checked locking)
-- Lazy PyTorch import — Django starts without torch installed
-- Confidence threshold (default 0.70) → forced `HUMAN_REVIEW` below it
-- Risk mapping: `normal → LOW`, `spoilage_indicator → HIGH`, `mold_like_growth → HIGH`
-- All errors caught internally — always returns a safe result to callers
-- Complete mock fallback when model artifacts absent
-
-### ✅ Formal Complaints
-- One complaint per food report (DB-enforced unique constraint)
-- Can only be filed against a `SUBMITTED` report
-- Categories: Food Quality, Spoilage, Foreign Object, Hygiene, Taste/Odor, Other
-- Immutable `original_language` (derived from user's preferred language at submission)
-- Role-based workflow: CUSTOMER creates; REVIEWER/ADMIN manages status/priority/resolution
-
-### ✅ Escalation System
-- 3-tier internal escalation (Level 1/2/3)
-- One active escalation per complaint at a time
-- REVIEWER/ADMIN only — not tied to any external regulatory body
-- Full lifecycle: `PENDING → IN_REVIEW → RESOLVED → CLOSED`
-
-### ✅ Feedback System
-- Customer satisfaction ratings (1–5 stars)
-- One feedback per complaint (DB-enforced unique)
-- Only on `RESOLVED` or `CLOSED` complaints
-
-### ✅ In-App Notifications
-- 7 event types: report submitted/status changed, AI analysis completed, complaint submitted/status changed, escalation created/updated
-- Automatic notification to all REVIEWER/ADMIN users on report submission
-- Polling-based (no WebSocket/SSE required)
-- Composite DB index on `(recipient, is_read)` for efficient unread queries
-
-### ✅ Analytics Dashboard
-- REVIEWER/ADMIN only
-- Direct DB `COUNT` aggregations — no Python-side loading, no fabricated numbers
-- Reports by status/priority, complaints by status/priority, AI results by risk/status, restaurants pending verification
-
-### ✅ Translation Infrastructure
-- 6-language support: English, Telugu, Hindi, Tamil, Kannada, Marathi
-- `TranslationService` facade with pluggable provider pattern
-- Current provider: `NullTranslationProvider` (returns `"unavailable"`) — seam ready for Google/Azure/LibreTranslate
-- User content always stored as-entered (never auto-overwritten)
-- Static string catalog for AI/notification messages in en/te/hi
-
-### ✅ Frontend SPA
-- 30+ routes with role-based access guards
-- 60+ components organized by domain
-- AI analysis result cards with confidence bar and mandatory disclaimer
-- Image uploader with client-side preview
-- 6 complete language dictionaries (288 keys each), language preference persisted to localStorage and synced to backend profile
-- Full pages: Customer dashboard, Reviewer dashboard, Restaurant management, Admin dashboard, Landing, Auth
-
-### ✅ ML Training Pipeline
-- Full training CLI: `python -m src.ml.train --manifest ... --data-root ... --output-dir ...`
-- Grouped stratified split (by `item_id` — prevents item-level data leakage between train/val/test)
-- Early stopping with configurable patience
-- Optional freeze-then-fine-tune schedule (first N epochs freeze backbone)
-- Per-epoch checkpointing, full evaluation with per-class precision/recall/F1
-- Artifacts written: `model.pt`, `label_map.json`, `train_config.json`
-- 72 ML pipeline unit tests (no DB required)
-
-### ✅ Infrastructure & DevOps
-- Docker Compose for local dev (PostgreSQL 16, Django backend)
-- Dockerfile (Python 3.12-slim, non-root user, health check via `/healthz/`)
-- Render Blueprint (`render.yaml`) for one-click backend deploy
-- Vercel config (`frontend/vercel.json`) for SPA routing
-- OpenAPI schema auto-generated at `/api/schema/` with Swagger UI + ReDoc
-- Health check endpoint `/healthz/`
-- Security hardening in production: SSL redirect, HSTS, secure cookies, content-type nosniff
-- WhiteNoise for static files (no separate static server needed)
-
----
-
-## Django Apps
-
-| App | Purpose |
+| App | Responsibility |
 |---|---|
-| `users` | Custom User model, JWT auth (register/login/logout/profile/token-refresh) |
-| `restaurants` | Restaurant CRUD, claim workflow, verification |
-| `food_reports` | Core report model, image validation, DRAFT→SUBMITTED state machine |
-| `ai_analysis` | MobileNetV3-Small inference, AIAnalysis model, mock fallback |
-| `complaints` | Formal complaint workflow, role-based status lifecycle |
-| `escalation` | 3-tier internal escalation |
-| `feedback` | Customer satisfaction ratings on resolved complaints |
-| `notifications` | In-app notifications for 7 event types |
-| `analytics` | Read-only DB aggregation dashboard for REVIEWER/ADMIN |
-| `translation` | Pluggable translation facade (currently NullProvider) |
-| `config` | Django project settings, root URL routing, health check |
+| `users` | Custom `User` model, JWT auth (`register`, `login`, `token/refresh`, `profile`, `logout`) |
+| `restaurants` | Restaurant CRUD, search, ownership claim/approve/reject workflow, rating route |
+| `food_reports` | Report creation, 4-stage image validation, `DRAFT → SUBMITTED` workflow |
+| `ai_analysis` | `AIAnalysis` model, singleton MobileNetV3 inference + mock fallback |
+| `complaints` | Customer complaints + `ComplaintResponse` owner portal (`/api/v1/restaurant-complaints/`) |
+| `escalation` | Internal 3-tier escalation (`LEVEL_1/2/3`) for reviewers/admins |
+| `food_safety_officers` | Prototype 5-level officer escalation workflow, hold/resume, deadline command |
+| `feedback` | Customer satisfaction ratings (`1–5`), moderation (`PENDING`/`APPROVED`/`REJECTED`) |
+| `notifications` | DB-backed notifications across 14 event types |
+| `analytics` | Read-only PostgreSQL aggregations for `REVIEWER` / `ADMIN` |
+| `translation` | `TranslationService` facade (`NullTranslationProvider`) + static `strings.py` catalog |
+| `config` | Settings, root URLs, `/healthz/`, media serving |
 
 ---
 
 ## API Reference
 
-All endpoints are under `/api/v1/`. Authentication is JWT Bearer token unless marked public.
+All API routes are prefixed with `/api/v1/` unless noted.
 
-Interactive docs available at:
-- **Swagger UI**: `GET /api/docs/`
-- **ReDoc**: `GET /api/redoc/`
-- **OpenAPI schema**: `GET /api/schema/`
-
-### Auth — `/api/v1/auth/`
+### Interactive Docs & Utility
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| POST | `/api/v1/auth/register/` | Public | Register new CUSTOMER account |
-| POST | `/api/v1/auth/login/` | Public | Login, returns access + refresh tokens |
-| POST | `/api/v1/auth/token/refresh/` | Public | Refresh access token |
-| GET / PATCH | `/api/v1/auth/profile/` | JWT | View or update own profile |
-| POST | `/api/v1/auth/logout/` | JWT | Blacklist refresh token |
+| `GET` | `/healthz/` | Public | Container/DB health check |
+| `GET` | `/api/schema/` | Public | OpenAPI 3 schema |
+| `GET` | `/api/docs/` | Public | Swagger UI |
+| `GET` | `/api/redoc/` | Public | ReDoc UI |
 
-### Restaurants — `/api/v1/restaurants/`
+### Auth (`/api/v1/auth/`)
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| GET | `/api/v1/restaurants/` | JWT | List restaurants |
-| POST | `/api/v1/restaurants/` | RESTAURANT_USER/ADMIN | Create restaurant |
-| GET | `/api/v1/restaurants/<id>/` | JWT | Get restaurant detail |
-| PATCH | `/api/v1/restaurants/<id>/` | Owner/ADMIN | Update restaurant |
-| DELETE | `/api/v1/restaurants/<id>/` | Owner/ADMIN | Delete restaurant |
+| `POST` | `/api/v1/auth/register/` | Public | Register `CUSTOMER` account |
+| `POST` | `/api/v1/auth/login/` | Public | Obtain JWT access + refresh tokens |
+| `POST` | `/api/v1/auth/token/refresh/` | Public | Rotate refresh token |
+| `GET` / `PATCH` | `/api/v1/auth/profile/` | JWT | View or update profile / language |
+| `POST` | `/api/v1/auth/logout/` | JWT | Blacklist refresh token |
 
-### Food Reports — `/api/v1/reports/`
+### Restaurants (`/api/v1/restaurants/`)
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| GET | `/api/v1/reports/` | JWT | List reports (scoped by role) |
-| POST | `/api/v1/reports/` | CUSTOMER | Create new report (DRAFT) |
-| GET | `/api/v1/reports/<id>/` | Owner/REVIEWER/ADMIN | Get report detail |
-| PATCH | `/api/v1/reports/<id>/` | Owner (DRAFT only) | Update report |
-| DELETE | `/api/v1/reports/<id>/` | Owner (DRAFT only) | Delete report |
-| POST | `/api/v1/reports/<id>/submit/` | Owner | Submit report (DRAFT → SUBMITTED) |
+| `GET` | `/api/v1/restaurants/` | JWT | List active restaurants (`?search=`) |
+| `POST` | `/api/v1/restaurants/` | Authenticated | Create or reuse matching restaurant |
+| `GET` | `/api/v1/restaurants/<id>/` | JWT | Restaurant detail |
+| `PATCH` / `DELETE` | `/api/v1/restaurants/<id>/` | Owner / REVIEWER / ADMIN | Update or delete restaurant |
+| `POST` | `/api/v1/restaurants/<id>/claim/` | RESTAURANT_USER | Submit ownership claim |
+| `POST` | `/api/v1/restaurants/<id>/approve-claim/` | REVIEWER / ADMIN | Approve pending ownership claim |
+| `POST` | `/api/v1/restaurants/<id>/reject-claim/` | REVIEWER / ADMIN | Reject pending ownership claim |
+| `GET` | `/api/v1/restaurants/<restaurant_id>/rating/` | JWT | Restaurant feedback rating summary |
 
-### AI Analysis — `/api/v1/reports/<id>/`
+### Food Reports & AI Analysis (`/api/v1/reports/`)
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| POST | `/api/v1/reports/<id>/analyze/` | Owner/REVIEWER/ADMIN | Trigger AI visual assessment |
-| GET | `/api/v1/reports/<id>/analysis/` | Owner/REVIEWER/ADMIN | Get AI analysis result |
+| `GET` | `/api/v1/reports/` | JWT | List reports (customer: own; reviewer/admin: all) |
+| `POST` | `/api/v1/reports/` | CUSTOMER | Create `DRAFT` report |
+| `GET` | `/api/v1/reports/<id>/` | Owner / REVIEWER / ADMIN | Report detail |
+| `PATCH` / `DELETE` | `/api/v1/reports/<id>/` | Owner (`DRAFT` only) | Edit or delete draft |
+| `POST` | `/api/v1/reports/<id>/submit/` | Owner (`DRAFT` only) | Submit report (`DRAFT → SUBMITTED`) |
+| `POST` | `/api/v1/reports/<id>/analyze/` | Owner / REVIEWER / ADMIN | Run AI visual assessment |
+| `GET` | `/api/v1/reports/<id>/analysis/` | Owner / REVIEWER / ADMIN | Get AI assessment result |
 
-### Complaints — `/api/v1/complaints/`
+### Complaints (`/api/v1/complaints/` & `/api/v1/restaurant-complaints/`)
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| GET | `/api/v1/complaints/` | JWT | List complaints (scoped by role) |
-| POST | `/api/v1/complaints/` | CUSTOMER | File complaint against SUBMITTED report |
-| GET | `/api/v1/complaints/<id>/` | Owner/REVIEWER/ADMIN | Get complaint detail |
-| PATCH | `/api/v1/complaints/<id>/` | REVIEWER/ADMIN | Update status/priority/resolution |
+| `GET` | `/api/v1/complaints/` | JWT | List complaints (scoped by role) |
+| `POST` | `/api/v1/complaints/` | CUSTOMER | File complaint on a `SUBMITTED` report |
+| `GET` | `/api/v1/complaints/<id>/` | Owner / REVIEWER / ADMIN | Complaint detail |
+| `PATCH` | `/api/v1/complaints/<id>/` | REVIEWER / ADMIN | Update status, priority, resolution notes |
+| `GET` | `/api/v1/restaurant-complaints/` | RESTAURANT_USER | List complaints for owned restaurants |
+| `GET` | `/api/v1/restaurant-complaints/<id>/` | Owning RESTAURANT_USER | View complaint (no customer PII/reviewer notes) |
+| `GET` / `POST` / `PATCH` | `/api/v1/restaurant-complaints/<id>/respond/` | Owning RESTAURANT_USER | Read, submit, or update owner response |
 
-### Escalations — `/api/v1/escalations/`
+### Escalations & Prototype Food Safety Officers
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| GET | `/api/v1/escalations/` | REVIEWER/ADMIN | List escalations |
-| POST | `/api/v1/escalations/` | REVIEWER/ADMIN | Create escalation |
-| GET | `/api/v1/escalations/<id>/` | REVIEWER/ADMIN | Get escalation detail |
-| PATCH | `/api/v1/escalations/<id>/` | REVIEWER/ADMIN | Update escalation |
+| `GET` / `POST` | `/api/v1/escalations/` | REVIEWER / ADMIN | List or create internal escalation |
+| `GET` / `PATCH` | `/api/v1/escalations/<id>/` | REVIEWER / ADMIN | Detail or update internal escalation |
+| `GET` | `/api/v1/officer-assignments/<complaint_id>/` | Customer / Staff | View active prototype officer assignment |
+| `GET` | `/api/v1/escalation-events/<complaint_id>/` | Customer / Staff | View complaint escalation audit trail |
+| `GET` / `POST` | `/api/v1/officer-levels/` | ADMIN | Manage prototype escalation levels |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/officer-levels/<id>/` | ADMIN | Detail/update/delete level |
+| `GET` / `POST` | `/api/v1/prototype-officers/` | ADMIN | Manage prototype officers |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/prototype-officers/<id>/` | ADMIN | Detail/update/delete officer |
+| `GET` / `POST` | `/api/v1/restaurant-mappings/` | ADMIN | Map restaurants to Level-1 prototype officers |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/restaurant-mappings/<id>/` | ADMIN | Detail/update/delete mapping |
+| `GET` | `/api/v1/officer-assignments/admin/` | REVIEWER / ADMIN | List all prototype assignments |
+| `GET` / `PATCH` | `/api/v1/officer-assignments/admin/<id>/` | REVIEWER / ADMIN | View or update assignment |
+| `POST` | `/api/v1/officer-assignments/admin/<id>/hold/` | REVIEWER / ADMIN | Place assignment on administrative hold |
+| `POST` | `/api/v1/officer-assignments/admin/<id>/resume/` | REVIEWER / ADMIN | Resume held assignment & extend deadline |
+| `POST` | `/api/v1/officer-assignments/admin/<id>/escalate/` | REVIEWER / ADMIN | Manually escalate assignment to next level |
+| `GET` | `/api/v1/escalation-events/admin/` | REVIEWER / ADMIN | Admin escalation event log |
 
-### Feedback — `/api/v1/feedback/`
+### Feedback, Notifications & Analytics
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| GET | `/api/v1/feedback/` | JWT | List own feedback |
-| POST | `/api/v1/feedback/` | CUSTOMER | Submit feedback (resolved complaint only) |
-| GET | `/api/v1/feedback/<id>/` | Owner/REVIEWER/ADMIN | Get feedback detail |
-
-### Notifications — `/api/v1/notifications/`
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| GET | `/api/v1/notifications/` | JWT | List own notifications |
-| PATCH | `/api/v1/notifications/<id>/` | Owner | Mark as read |
-
-### Analytics — `/api/v1/analytics/`
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| GET | `/api/v1/analytics/summary/` | REVIEWER/ADMIN | Aggregated platform overview |
-
-### Utility
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| GET | `/healthz/` | Public | Container health check |
-| GET | `/api/docs/` | Public | Swagger UI |
-| GET | `/api/redoc/` | Public | ReDoc |
+| `GET` / `POST` | `/api/v1/feedback/` | JWT / CUSTOMER | List feedback or submit rating (1–5) |
+| `GET` | `/api/v1/feedback/<id>/` | Owner / REVIEWER / ADMIN | Feedback detail |
+| `PATCH` | `/api/v1/feedback/<id>/moderate/` | REVIEWER / ADMIN | Approve or reject feedback |
+| `GET` | `/api/v1/notifications/` | JWT | List authenticated user's notifications |
+| `PATCH` | `/api/v1/notifications/<id>/` | Owner | Toggle `is_read` |
+| `GET` | `/api/v1/analytics/summary/` | REVIEWER / ADMIN | Aggregated platform summary |
 
 ---
 
-## AI / ML Pipeline
+## Frontend Application
 
-### Model
-- **Architecture**: MobileNetV3-Small with replaced classifier head (`in_features → 3 classes`)
-- **Model name / version**: `foodguard-quality-v1 / 1.0.0`
-- **Labels**: `normal`, `spoilage_indicator`, `mold_like_growth`
-- **Risk mapping**: `normal → LOW`, `spoilage_indicator / mold_like_growth → HIGH`
-- **Confidence threshold**: 0.70 (below → forced `HUMAN_REVIEW`)
+### Implemented Routes (`frontend/src/App.tsx`)
 
-### Training Configuration (defaults)
-```
-img_size:              224
-epochs:                20
-batch_size:            32
-learning_rate:         3e-4
-optimizer:             AdamW
-weight_decay:          1e-4
-train / val / test:    70% / 15% / 15%
-freeze_backbone_epochs: 3
-early_stopping_patience: 5
-pretrained_backbone:   True (ImageNet)
-seed:                  42
-```
-
-### Training CLI
-```bash
-python -m src.ml.train \
-  --manifest data/manifests/food_quality/manifest.jsonl \
-  --data-root data \
-  --output-dir models/food_quality \
-  --img-size 224 \
-  --epochs 20 \
-  --batch-size 32 \
-  --seed 42 \
-  --device cpu
-```
-
-Artifacts written to `--output-dir`:
-- `model.pt` — model weights + state_dict
-- `label_map.json` — label ↔ index mapping
-- `train_config.json` — all hyperparameters + metadata
-
-### Current Status
-> ⚠️ A **synthetic development model** exists (trained on geometric shapes) to verify the pipeline end-to-end. It does **not** classify real food images accurately. Real model training is blocked on completing the food quality dataset — see `docs/datasets/ACQUISITION_PLAN.md`.
-
-The Render deploy blueprint auto-regenerates this synthetic model on every deploy so `model.pt` always exists and the service stays in real (not mock) mode.
-
-### Inference Engine
-The inference engine (`ai_analysis/inference.py`) is a **thread-safe singleton**:
-1. Loads artifacts once via double-checked locking
-2. Lazily imports PyTorch (Django starts without it)
-3. Runs eval-mode forward pass → softmax → confidence check
-4. Returns structured result dict — **never raises** (all exceptions → HUMAN_REVIEW fallback)
-
----
-
-## Frontend
-
-React 19 SPA deployed to Vercel. Connect to backend via `VITE_API_URL` env var.
-
-### Pages by Role
-| Role | Pages |
+| Role | Routes |
 |---|---|
-| Public | Landing, Login, Register |
-| All authenticated | Profile |
-| CUSTOMER | Dashboard, My Reports, Submit Report, Report Detail, My Complaints, File Complaint |
-| RESTAURANT_USER | Restaurant Dashboard, Create/Edit Restaurant |
-| REVIEWER | Reviewer Dashboard, All Reports, All Complaints, Escalations |
-| ADMIN | Admin Dashboard, full access |
-
-### Key Components
-- `AIAnalysisCard` — displays AI result with confidence bar and mandatory disclaimer
-- `ImageUploader` — drag-and-drop image upload with preview
-- `ProtectedRoute / GuestRoute / RoleGuard` — JWT-based route protection
-- `StatusBadge / PriorityBadge / RoleBadge` — visual status indicators
-- `AppShell / Sidebar / Topbar` — main layout scaffold
-
-### i18n
-6 complete language dictionaries with 288 keys each:
-- English (`en`), Telugu (`te`), Hindi (`hi`), Tamil (`ta`), Kannada (`kn`), Marathi (`mr`)
-
-Language preference is persisted to `localStorage` and synced to the user's backend profile on change.
-
-### Local Dev
-```bash
-cd frontend
-npm install
-npm run dev          # Vite dev server on http://localhost:3000
-```
-
-Set `VITE_API_URL=http://localhost:8001` in `frontend/.env.local`.
+| **Public / Guest** | `/` (`Landing`), `/login`, `/register` |
+| **Shared (Auth)** | `/profile` |
+| **Customer** | `/dashboard`, `/reports`, `/reports/new`, `/reports/:id`, `/reports/:id/edit`, `/reports/:id/ai-analysis`, `/complaints`, `/complaints/new` (`ComplaintWizard`), `/complaints/new/simple` (`ComplaintCreate`), `/complaints/:id`, `/notifications`, `/language-settings`, `/feedback/new`, `/my-feedback` |
+| **Restaurant User** | `/restaurant`, `/restaurant/new`, `/restaurant/:id/edit`, `/restaurant/notifications` *(Note: `RestaurantComplaintsList.tsx` exists in `pages/restaurant/`)* |
+| **Reviewer / Admin** | `/reviewer`, `/reviewer/reports`, `/reviewer/reports/:id`, `/reviewer/complaints`, `/reviewer/complaints/:id`, `/reviewer/restaurants` |
+| **Admin only** | `/admin` (`AdminDashboard`) |
 
 ---
 
-## Data Pipeline
+## AI / ML & Data Pipeline
 
-### Manifest Format (JSONL)
-Each line in a manifest file is a JSON object:
-```json
-{
-  "image_path": "raw/food_quality/licensed_public/fruits_360/fresh_apple_001.jpg",
-  "label": "normal",
-  "item_id": "fruits360_apple_001",
-  "split": "train",
-  "source": "fruits_360"
-}
-```
+### Inference (`ai_analysis/inference.py`)
+- Reads `model.pt`, `label_map.json`, and `train_config.json` from `FOOD_QUALITY_MODEL_DIR` (`models/food_quality/` by default)
+- Confidence threshold enforced via `AI_CONFIDENCE_THRESHOLD` (`0.70` default) → forces `risk = "HUMAN_REVIEW"` on low confidence or inference errors
 
-### Data Directory Structure
-```
-data/
-├── raw/food_quality/
-│   ├── licensed_public/       # Public datasets (fruits_360, meatscan, mobilemold, swoyam2609)
-│   ├── pilot_consented/       # Future pilot captures with consent
-│   └── team_capture/          # Team-captured images
-├── manifests/food_quality/    # JSONL manifest files
-├── processed/food_quality/    # Preprocessed outputs
-├── splits/food_quality/       # Split assignment files
-├── holdout/                   # Real-world eval images (never used in training)
-└── synthetic/                 # Synthetic geometric images for pipeline testing
-```
+### Training & Data Tooling (`src/ml/`, `src/data/`)
+- **Default hyperparameters** (`src/ml/config.py`): `img_size=224`, `epochs=20`, `batch_size=32`, `learning_rate=3e-4`, `weight_decay=1e-4`, `optimizer="adamw"`, `split=70/15/15`, `freeze_backbone_epochs=3`, `early_stopping_patience=5`, `seed=42`
+- **Synthetic dataset generator** (`src/data/synthetic/generate_dataset.py`) verifies end-to-end training & artifact compatibility without real food images
 
-### Leakage Prevention
-`splitting.py` uses grouped stratified splitting by `item_id` — images of the same physical item always end up in the same split. `assert_no_item_leakage()` verifies this at runtime.
-
----
-
-## Getting Started (Local Dev)
-
-### Prerequisites
-- Python 3.12+
-- Docker Desktop (for PostgreSQL)
-- Node.js 20+ (for frontend)
-- Git
-
-### 1. Clone & Set Up Python Environment
 ```bash
-git clone <repo-url>
-cd FoodGuard-AI
-
-python -m venv .venv
-.venv\Scripts\activate        # Windows
-# source .venv/bin/activate   # macOS/Linux
-
-pip install -r requirements.txt
-```
-
-### 2. Start PostgreSQL via Docker
-```bash
-docker-compose up -d foodguard_db_new
-```
-This starts PostgreSQL 16 on port **5434** with `foodguard_db / foodguard_user / foodguard_password`.
-
-### 3. Configure Environment
-```bash
-copy .env.example .env
-# Edit .env if needed — defaults work for local dev
-```
-
-### 4. Run Migrations & Bootstrap
-```bash
-python manage.py migrate
-python manage.py bootstrap_admin    # creates admin account from .env vars
-python manage.py create_dev_users   # optional: seeded test accounts
-python manage.py seed_restaurants   # optional: sample restaurant data
-```
-
-### 5. Start the Dev Server
-```bash
-python manage.py runserver 8001
-```
-
-API available at `http://localhost:8001/api/v1/`  
-Swagger UI at `http://localhost:8001/api/docs/`
-
-### 6. (Optional) Install PyTorch for Real Inference
-```bash
-# See pip_torch_install.txt for exact commands
-pip install torch==2.14.0 torchvision==0.29.0 --index-url https://download.pytorch.org/whl/cpu
-
-# Train a synthetic model to verify the pipeline
 python -m src.data.synthetic.generate_dataset
 python -m src.ml.train \
   --manifest data/synthetic/food_quality/manifest.jsonl \
@@ -498,124 +311,139 @@ python -m src.ml.train \
   --img-size 128 \
   --epochs 12 \
   --batch-size 16 \
-  --seed 42 \
+  --seed 20260927 \
   --device cpu
 ```
 
-### 7. Start the Frontend
+> ⚠️ The synthetic model tests pipeline execution only and does **not** represent real-world food-safety accuracy.
+
+---
+
+## Multilingual Support
+
+| Code | Language | Frontend UI Dictionary | Backend `User.Language` |
+|---|---|---|---|
+| `en` | English | ✅ (`en.ts`, 467 keys) | ✅ |
+| `te` | Telugu | ✅ (`te.ts`) | ✅ |
+| `hi` | Hindi | ✅ (`hi.ts`) | ✅ |
+| `ta` | Tamil | ✅ (`ta.ts`) | ✅ |
+| `kn` | Kannada | ✅ (`kn.ts`) | ✅ |
+| `mr` | Marathi | ✅ (`mr.ts`) | ✅ |
+| `ml` | Malayalam | ✅ (`ml.ts`) | ✅ |
+
+- User-entered text (report titles, descriptions, complaint descriptions, restaurant names) is always stored verbatim and never overwritten.
+- `complaints/models.py` and `escalation/models.py` store `original_language` using the 6-language enum (`en`, `te`, `hi`, `ta`, `kn`, `mr`), while `users/models.py` and `feedback/models.py` include `ml`.
+
+---
+
+## Getting Started (Local Dev)
+
+### Prerequisites
+- Python 3.12+
+- Node.js 20+ (with npm)
+- Docker (for PostgreSQL 16)
+
+### 1. Start PostgreSQL
+```bash
+docker compose up -d foodguard_db_new
+```
+Starts PostgreSQL 16 on port **5434** (`foodguard_db` / `foodguard_user` / `foodguard_password`).
+
+### 2. Backend Setup
+```bash
+python -m venv .venv
+.venv\Scripts\activate        # Windows
+# source .venv/bin/activate   # macOS/Linux
+
+pip install -r requirements.txt
+copy .env.example .env        # or cp .env.example .env
+python manage.py migrate
+python manage.py bootstrap_admin
+python manage.py create_dev_users      # optional dev accounts
+python manage.py seed_restaurants      # optional sample restaurants
+python manage.py runserver 8001
+```
+API docs at `http://127.0.0.1:8001/api/docs/`.
+
+### 3. Frontend Setup
 ```bash
 cd frontend
 npm install
-
-# Create frontend/.env.local
-echo VITE_API_URL=http://localhost:8001 > .env.local
-
 npm run dev
 ```
-
-Frontend at `http://localhost:3000`
+Frontend runs via Vite (`vite.config.ts`).
 
 ---
 
 ## Environment Variables
 
-Copy `.env.example` to `.env`. Key variables:
-
-| Variable | Default | Description |
+| Variable | Default (dev) | Description |
 |---|---|---|
-| `DJANGO_SECRET_KEY` | *(required in prod)* | Django secret key — generate with `secrets.token_urlsafe(50)` |
+| `DJANGO_SECRET_KEY` | insecure dev key | Required real secret when `DJANGO_DEBUG=False` |
 | `DJANGO_DEBUG` | `True` | Set `False` in production |
-| `DJANGO_ALLOWED_HOSTS` | `127.0.0.1,localhost` | Comma-separated allowed hosts |
-| `DJANGO_CSRF_TRUSTED_ORIGINS` | *(empty)* | Comma-separated origins (required in prod) |
-| `DATABASE_URL` | *(empty)* | Full Postgres URL — overrides individual DB vars when set |
-| `DATABASE_NAME` | `foodguard_db` | PostgreSQL database name |
-| `DATABASE_USER` | `foodguard_user` | PostgreSQL username |
+| `DJANGO_ALLOWED_HOSTS` | `127.0.0.1,localhost,testserver` | Comma-separated hostnames |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | *(empty)* | Comma-separated trusted HTTPS origins |
+| `DATABASE_URL` | *(empty)* | Overrides individual DB settings when set |
+| `DATABASE_NAME` | `foodguard_db` | PostgreSQL DB name |
+| `DATABASE_USER` | `foodguard_user` | PostgreSQL user |
 | `DATABASE_PASSWORD` | `foodguard_password` | PostgreSQL password |
 | `DATABASE_HOST` | `127.0.0.1` | PostgreSQL host |
 | `DATABASE_PORT` | `5434` | PostgreSQL port |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | Comma-separated frontend origins |
-| `FOOD_QUALITY_MODEL_DIR` | `models/food_quality/` | Path to trained model artifacts |
-| `AI_CONFIDENCE_THRESHOLD` | `0.70` | Minimum confidence for non-HUMAN_REVIEW result |
-| `TRANSLATION_PROVIDER` | `none` | Translation provider (currently only `none`) |
-| `SERVE_MEDIA_VIA_DJANGO` | `True` | Whether Django serves `/media/` directly |
-| `DJANGO_ADMIN_EMAIL` | *(env var)* | Bootstrap admin email |
-| `DJANGO_ADMIN_PASSWORD` | *(env var)* | Bootstrap admin password |
+| `CORS_ALLOWED_ORIGINS` | localhost:3000–3003 | Allowed frontend origins |
+| `FOOD_QUALITY_MODEL_DIR` | `models/food_quality/` | Model artifact folder |
+| `AI_CONFIDENCE_THRESHOLD` | `0.70` | Low-confidence `HUMAN_REVIEW` cutoff |
+| `TRANSLATION_PROVIDER` | `none` | Translation provider (`none` returns unavailable) |
+| `SMS_PROVIDER` | `none` | SMS gateway (`none`, `msg91` for India DLT, or `twilio`) |
+| `SMS_DEFAULT_COUNTRY_CODE` | `+91` | Country code prepended to 10-digit local mobile numbers |
+| `SMS_REQUEST_TIMEOUT_SECONDS` | `5` | Outbound HTTP request timeout for SMS providers |
+| `MSG91_AUTH_KEY` | *(empty)* | MSG91 Authkey when `SMS_PROVIDER=msg91` |
+| `MSG91_TEMPLATE_ID` | *(empty)* | Approved India DLT template ID when `SMS_PROVIDER=msg91` |
+| `MSG91_SENDER_ID` | *(empty)* | 6-character registered sender header (optional for Flow) |
+| `MSG91_FLOW_URL` | MSG91 v5 URL | MSG91 Flow endpoint (`https://control.msg91.com/api/v5/flow`) |
+| `TWILIO_ACCOUNT_SID` | *(empty)* | Twilio Account SID when `SMS_PROVIDER=twilio` |
+| `TWILIO_AUTH_TOKEN` | *(empty)* | Twilio Auth Token when `SMS_PROVIDER=twilio` |
+| `TWILIO_FROM_NUMBER` | *(empty)* | Twilio sender phone/number in E.164 when `SMS_PROVIDER=twilio` |
+| `SERVE_MEDIA_VIA_DJANGO` | `True` | Serve `/media/` via Django (`False` behind CDN/nginx) |
 
----
-
-## Deployment
-
-### Backend → Render
-
-Deploy with the included `render.yaml` Blueprint:
-1. Push repo to GitHub/GitLab
-2. In Render dashboard: **New + → Blueprint** → point at this repo
-3. Set the following env vars in the Render dashboard:
-   - `DJANGO_ALLOWED_HOSTS` — your `.onrender.com` hostname
-   - `DJANGO_CSRF_TRUSTED_ORIGINS` — `https://<your-backend>.onrender.com,https://<your-frontend>.vercel.app`
-   - `CORS_ALLOWED_ORIGINS` — `https://<your-frontend>.vercel.app`
-   - `DJANGO_ADMIN_EMAIL`, `DJANGO_ADMIN_PASSWORD`
-
-The blueprint automatically:
-- Creates a managed PostgreSQL instance
-- Installs PyTorch (CPU) from `requirements-render.txt`
-- Trains a synthetic development model
-- Runs `collectstatic`, `migrate`, `bootstrap_admin`
-- Starts gunicorn with 3 workers
-
-Full walkthrough in `docs/deployment/DEPLOYMENT.md`.
-
-### Frontend → Vercel
-
-```bash
-cd frontend
-# Set VITE_API_URL=https://<your-backend>.onrender.com in Vercel project settings
-vercel --prod
-```
-
-`frontend/vercel.json` contains the SPA rewrite rule for client-side routing.
+### SMS Notification Setup (Complaint Resolution)
+When a complaint transitions into `RESOLVED`, `ComplaintService.update()` queues an idempotent post-commit (`transaction.on_commit`) SMS via `NotificationService.send_complaint_resolved_sms()`.
+- **India setup (MSG91 / TRAI DLT):** Register your Entity ID, Sender ID, and DLT template matching:
+  `Your FoodGuard AI complaint ##complaint_id## has been marked as resolved. Log in to view the resolution details.`
+  Set `SMS_PROVIDER=msg91`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID`, and `MSG91_SENDER_ID` in environment variables.
+- **Alternative (Twilio):** Set `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER`.
+- **Unconfigured / Missing Phone:** Defaults to `SMS_PROVIDER=none`, recording `SMSDeliveryLog` as `SKIPPED_UNCONFIGURED`, `SKIPPED_NO_PHONE`, or `SKIPPED_INVALID_PHONE` without claiming delivery or blocking complaint resolution.
 
 ---
 
 ## Testing
 
-### Backend Tests
+### Backend & ML (requires PostgreSQL running on port 5434 for Django DB tests)
 ```bash
-# All tests
-python manage.py test
+python manage.py test --verbosity 1
 
-# Specific app
-python manage.py test ai_analysis
-python manage.py test complaints
+# DB-free suites:
+python -m ai_analysis.test_inference
+python -m unittest translation.test_strings ai_analysis.test_translation notifications.test_translation
+python -m unittest discover -s src/data/dataset_tools/tests
+python -m unittest discover -s src/ml/tests
 ```
 
-Approx **230 backend tests** across 10 apps.
-
-### ML Pipeline Tests (no DB required)
-```bash
-python -m pytest src/ml/tests/ -v
-```
-**72 ML pipeline unit tests** covering training config, model architecture, splitting, manifest loading, artifacts, evaluation metrics.
-
-### Dataset Tooling Tests
-```bash
-python -m pytest src/data/dataset_tools/tests/ -v
-```
-**40 dataset tooling tests**.
-
-### Translation Tests
-```bash
-python manage.py test translation
-```
-**45 translation tests**.
-
-### Frontend Tests
+### Frontend
 ```bash
 cd frontend
-npm run test         # watch mode (Vitest)
-npm run test -- --run # single run
+npx tsc --noEmit      # TypeScript check
+npm run lint          # oxlint
+npm run test          # vitest run
+npm run build         # tsc -b && vite build
 ```
-**161 frontend tests** with React Testing Library.
+
+---
+
+## Deployment
+
+- **Backend (Render)**: `render.yaml` Blueprint configures a Python web service (`requirements-render.txt`, gunicorn, WhiteNoise, `migrate`, `bootstrap_admin`, synthetic model generation during build, `/healthz/` check) and a managed PostgreSQL database. Full guide in `docs/deployment/DEPLOYMENT.md`.
+- **Frontend (Vercel)**: `frontend/vercel.json` provides SPA routing rewrites.
+- **Container alternative**: `Dockerfile` + `docker-compose.yml` (local Postgres + backend service).
 
 ---
 
@@ -623,121 +451,41 @@ npm run test -- --run # single run
 
 ```
 FoodGuard-AI/
-│
-├── config/                   # Django project config (settings, urls, wsgi, asgi)
-├── users/                    # Custom User model, JWT auth views
-├── restaurants/              # Restaurant CRUD + claim workflow
-├── food_reports/             # Core food report model + image validation
-├── ai_analysis/              # AI inference engine + AIAnalysis model
-├── complaints/               # Formal complaint workflow
-├── escalation/               # 3-tier internal escalation
-├── feedback/                 # Customer satisfaction ratings
-├── notifications/            # In-app notification system
-├── analytics/                # Read-only analytics aggregation
-├── translation/              # Pluggable translation facade
-│
+├── config/                   # Django settings, root URLs, healthz, WSGI/ASGI
+├── users/                    # Custom User, JWT auth, bootstrap/dev user commands
+├── restaurants/              # Restaurant CRUD, claim/approve/reject, seeding
+├── food_reports/             # Reports, Pillow image checks, submission workflow
+├── ai_analysis/              # MobileNetV3 inference + mock fallback
+├── complaints/               # Customer complaints + owner response portal
+├── escalation/               # Internal 3-tier escalation workflow
+├── food_safety_officers/     # Prototype 5-level escalation + deadline command
+├── feedback/                 # Customer ratings + moderation workflow
+├── notifications/            # 14-event DB notification system
+├── analytics/                # DB Count summary aggregations
+├── translation/              # TranslationService facade + static catalog
 ├── src/
-│   ├── ml/                   # ML training pipeline
-│   │   ├── model.py          #   MobileNetV3-Small architecture
-│   │   ├── config.py         #   TrainingConfig dataclass
-│   │   ├── train.py          #   Training loop CLI
-│   │   ├── splitting.py      #   Grouped stratified split
-│   │   ├── manifest_dataset.py #  PyTorch Dataset from JSONL manifest
-│   │   ├── artifacts.py      #   Save model.pt / label_map / train_config
-│   │   ├── evaluate.py       #   Evaluation + metrics
-│   │   └── tests/            #   72 unit tests
-│   └── data/
-│       ├── synthetic/        #   Synthetic dataset generator (pipeline testing)
-│       └── dataset_tools/    #   Manifest validation + leakage detection
-│
-├── data/
-│   ├── raw/food_quality/     # Source images (licensed_public, pilot_consented, team_capture)
-│   ├── manifests/            # JSONL manifest files
-│   ├── processed/            # Preprocessed outputs
-│   ├── splits/               # Split assignment files
-│   ├── holdout/              # Real-world eval images
-│   └── synthetic/            # Synthetic pilot fixtures
-│
-├── models/food_quality/      # Trained model artifacts (model.pt, label_map.json, train_config.json)
-│
-├── frontend/                 # React 19 SPA
-│   ├── src/
-│   │   ├── api/              #   Axios API clients (7 modules)
-│   │   ├── components/       #   60+ components (ai, auth, complaints, layout, reports, ui...)
-│   │   ├── context/          #   AuthContext, LanguageContext
-│   │   ├── hooks/            #   Domain-specific data hooks
-│   │   ├── i18n/             #   6 language dictionaries (288 keys × 6 languages)
-│   │   ├── pages/            #   Pages by role (customer, reviewer, restaurant, admin, public)
-│   │   ├── lib/              #   HTTP client, Zod schemas, formatters
-│   │   └── types/            #   TypeScript type definitions
-│   └── vercel.json           # Vercel SPA rewrite config
-│
-├── docs/
-│   ├── datasets/             # Dataset acquisition, annotation, and spec docs
-│   ├── deployment/           # Render + Vercel deployment guide
-│   └── ml/                   # ML training pipeline docs
-│
-├── docker-compose.yml        # Local dev: PostgreSQL 16 + Django backend
-├── Dockerfile                # Production container image
-├── render.yaml               # Render Blueprint (one-click backend deploy)
-├── requirements.txt          # Backend dependencies (no PyTorch)
-├── requirements-render.txt   # Backend + PyTorch (CPU) for Render
-├── .env.example              # Environment variable reference
-└── manage.py                 # Django management entry point
+│   ├── ml/                   # MobileNetV3 training, splitting, evaluation, tests
+│   └── data/                 # Synthetic dataset generator + manifest/leakage tools
+├── frontend/                 # React 19 + TS + Tailwind + Vitest SPA
+├── docs/                     # Deployment, ML pipeline, dataset acquisition docs
+├── docker-compose.yml
+├── Dockerfile
+├── render.yaml
+├── requirements.txt
+├── requirements-render.txt
+└── manage.py
 ```
 
 ---
 
-## Known Limitations & Roadmap
+## Known Limitations & Uncommitted Work
 
-### ⚠️ Current Limitations
-
-| Area | Status |
-|---|---|
-| **Real food model** | ❌ Synthetic model only — real food dataset collection in progress |
-| **Production media** | ⚠️ Django serves `/media/` directly — no CDN/object storage yet (ephemeral on Render) |
-| **Real-time notifications** | ⚠️ Polling only — no WebSocket or SSE |
-| **Translation** | ⚠️ `NullProvider` only — no live translation; user content returned as-entered |
-| **Confidence calibration** | ⚠️ Raw softmax scores (uncalibrated) |
-| **E2E tests** | ❌ No end-to-end tests |
-| **Partial i18n** | ⚠️ Auth/nav translated; many form body strings English-only |
-
-### 🗺️ Roadmap
-
-1. **Real food quality dataset** — complete acquisition from licensed_public sources + pilot captures → train real `foodguard-quality-v1` model
-2. **Object storage** — S3/R2/GCS for persistent media (replaces ephemeral Render disk)
-3. **Real translation provider** — wire Google Translate / Azure Cognitive Services / LibreTranslate into `translation/services.py`
-4. **WebSocket notifications** — Django Channels for real-time notification delivery
-5. **Confidence calibration** — temperature scaling post-training
-6. **E2E tests** — Playwright test suite for critical user flows
-7. **Complete i18n** — translate remaining form strings in all 6 languages
-8. **Nginx / CDN** — replace Django media serving with nginx reverse proxy
-
----
-
-## Documentation
-
-| Document | Path |
-|---|---|
-| Deployment guide (Render + Vercel) | `docs/deployment/DEPLOYMENT.md` |
-| ML training pipeline | `docs/ml/TRAINING_PIPELINE.md` |
-| Dataset acquisition plan | `docs/datasets/ACQUISITION_PLAN.md` |
-| Dataset spec (JSONL schema) | `docs/datasets/DATASET_SPEC.md` |
-| Annotation guide | `docs/datasets/ANNOTATION_GUIDE.md` |
-| Dataset registry | `docs/datasets/dataset_registry.md` |
-| Dataset sources | `docs/datasets/dataset_sources.md` |
-| FSSAI data sources | `docs/datasets/fssai_sources.md` |
-| MeatScan acquisition | `docs/datasets/meatscan_acquisition.md` |
-| Research report | `docs/datasets/FOODGUARD_AI_2_RESEARCH_REPORT.md` |
-| Capture metadata template | `docs/datasets/CAPTURE_METADATA_TEMPLATE.md` |
-| Collection README | `docs/datasets/COLLECTION_README.md` |
-
----
-
-## License
-
-See repository license file.
-
----
-
-
+- **No real food-trained ML model yet**: `models/food_quality/` uses synthetic training data for pipeline verification; real food dataset acquisition is planned in `docs/datasets/`.
+- **Live translation provider not wired**: `TRANSLATION_PROVIDER` defaults to `"none"`; user-entered content is preserved verbatim without machine translation.
+- **Ephemeral media on Render**: `/media/` uses local filesystem storage unless persistent disk or object storage (S3/R2/GCS) is attached.
+- **Polling notifications**: No WebSocket/SSE infrastructure; clients poll `/api/v1/notifications/`.
+- **Tests / workspace hygiene**:
+  - `LanguageContext.test.tsx` still asserts the older 6-language / 288-key structure while the codebase now has 7 languages (`ml` added) and `467` keys in `en.ts`.
+  - `Dashboard.test.tsx` needs syncing with the updated `Dashboard.tsx` layout/labels.
+  - A stray nested `frontend/FoodGuard-AI/` directory is present in the working tree and causes duplicate Vitest discovery until cleaned up.
+  - `RestaurantComplaintsList.tsx` exists in `frontend/src/pages/restaurant/` and is awaiting route wiring in `App.tsx`.

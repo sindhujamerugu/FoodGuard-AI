@@ -149,4 +149,6 @@ class EscalationUpdateSerializer(serializers.ModelSerializer):
 
     def update(self, instance: Escalation, validated_data: dict) -> Escalation:
         from escalation.services import EscalationService
-        return EscalationService().update(instance, validated_data)
+        request = self.context.get("request")
+        actor = request.user if request is not None else None
+        return EscalationService().update(instance, validated_data, actor=actor)

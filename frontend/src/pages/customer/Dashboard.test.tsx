@@ -77,6 +77,8 @@ function fakeReport(
     title,
     description: 'Test description',
     image: null,
+    location_lat: null,
+    location_lng: null,
     status,
     priority: 'LOW',
     created_at: createdAt,
@@ -139,21 +141,20 @@ describe('Dashboard — A. Welcome section', () => {
     expect(screen.getByText(/welcome back, priya/i)).toBeInTheDocument()
   })
 
-  it('renders the "New Report" CTA that links to /reports/new', () => {
+  it('renders the "Report Food Issue" CTA that links to /complaints/new', () => {
     mockUseReports.mockReturnValue(noopQuery())
     mockUseComplaints.mockReturnValue(noopQuery())
     mockUseRestaurants.mockReturnValue(noopQuery())
 
     renderDashboard()
 
-    const newReportLinks = screen.getAllByRole('link', { name: /new report/i })
-    expect(newReportLinks.length).toBeGreaterThanOrEqual(1)
-    expect(newReportLinks[0]).toHaveAttribute('href', '/reports/new')
+    const reportLink = screen.getByRole('link', { name: /report food issue/i })
+    expect(reportLink).toHaveAttribute('href', '/complaints/new')
   })
 })
 
 describe('Dashboard — B. Summary cards', () => {
-  it('shows placeholders (—) while reports are still loading', () => {
+  it('shows loading skeletons while reports are still loading', () => {
     mockUseReports.mockReturnValue({
       data: undefined,
       isLoading: true,
@@ -170,10 +171,9 @@ describe('Dashboard — B. Summary cards', () => {
     })
     mockUseRestaurants.mockReturnValue(noopQuery())
 
-    renderDashboard()
+    const { container } = renderDashboard()
 
-    // When loading, StatCards show '—' instead of 0
-    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1)
+    expect(container.querySelector('.animate-pulse')).not.toBeNull()
   })
 
   it('calculates correct stat values from real report and complaint data', () => {
@@ -197,18 +197,13 @@ describe('Dashboard — B. Summary cards', () => {
 
     renderDashboard()
 
-    // Stat labels exist
-    expect(screen.getByText('Total reports')).toBeInTheDocument()
-    expect(screen.getByText('Awaiting review')).toBeInTheDocument()
-    expect(screen.getByText('Resolved reports')).toBeInTheDocument()
-    expect(screen.getByText('Open complaints')).toBeInTheDocument()
+    expect(screen.getByText('Total Reports')).toBeInTheDocument()
+    expect(screen.getByText('Awaiting Review')).toBeInTheDocument()
+    expect(screen.getAllByText('Resolved').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('Open Complaints')).toBeInTheDocument()
 
-    // Total reports: 4, Awaiting review: 2, Resolved: 1, Open complaints: 1
-    // Use getAllByText for values that appear more than once (e.g. "1" for
-    // both Resolved and Open Complaints).
     expect(screen.getByText('4')).toBeInTheDocument()
     expect(screen.getByText('2')).toBeInTheDocument()
-    // "1" appears twice (resolved reports + open complaints)
     expect(screen.getAllByText('1').length).toBe(2)
   })
 
@@ -267,7 +262,7 @@ describe('Dashboard — C. Recent reports', () => {
 
     renderDashboard()
 
-    expect(screen.getByText('No food safety reports yet')).toBeInTheDocument()
+    expect(screen.getByText('No reports yet')).toBeInTheDocument()
   })
 
   it('renders up to 4 recent reports, sorted newest-first', () => {
@@ -317,7 +312,7 @@ describe('Dashboard — D. Recent complaints', () => {
 
     renderDashboard()
 
-    expect(screen.getByText('No complaints filed yet')).toBeInTheDocument()
+    expect(screen.getByText('No complaints yet')).toBeInTheDocument()
   })
 
   it('renders up to 4 recent complaints, sorted newest-first', () => {
@@ -389,7 +384,7 @@ describe('Dashboard — E. Quick actions', () => {
     const allLinks = screen.getAllByRole('link')
     const hrefs = allLinks.map((l) => l.getAttribute('href'))
 
-    expect(hrefs).toContain('/reports/new')
+    expect(hrefs).toContain('/complaints/new')
     expect(hrefs).toContain('/reports')
     expect(hrefs).toContain('/complaints')
     expect(hrefs).toContain('/profile')
@@ -402,7 +397,7 @@ describe('Dashboard — E. Quick actions', () => {
 
     renderDashboard()
 
-    expect(screen.getByText('Quick actions')).toBeInTheDocument()
+    expect(screen.getByText('Quick Actions')).toBeInTheDocument()
   })
 })
 
@@ -414,7 +409,7 @@ describe('Dashboard — F. AI information section', () => {
 
     renderDashboard()
 
-    expect(screen.getByText('AI-assisted insight')).toBeInTheDocument()
+    expect(screen.getByText('AI-assisted food safety assessment')).toBeInTheDocument()
   })
 
   it('does not display any fabricated risk scores or model predictions', () => {
@@ -448,10 +443,9 @@ describe('Dashboard — Reports/complaints data isolation', () => {
 
     renderDashboard()
 
-    expect(screen.getByText('Awaiting review')).toBeInTheDocument()
-    expect(screen.getByText('Open complaints')).toBeInTheDocument()
-    // The total reports stat card should show 2, not 3
-    expect(screen.getByText('Total reports')).toBeInTheDocument()
+    expect(screen.getByText('Awaiting Review')).toBeInTheDocument()
+    expect(screen.getByText('Open Complaints')).toBeInTheDocument()
+    expect(screen.getByText('Total Reports')).toBeInTheDocument()
   })
 })
 

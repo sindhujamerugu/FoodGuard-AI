@@ -184,14 +184,22 @@ export default function ReviewerReportDetail() {
         restaurantCity={report.restaurant.city}
         submittedAt={report.created_at}
         actionSlot={
-          linkedComplaint ? (
-            <Link to={`/reviewer/complaints/${linkedComplaint.id}`}>
-              <Button size="sm" variant="outline" className="text-xs">
-                <MessageSquare className="size-3.5" />
-                Linked Complaint #{linkedComplaint.id}
+          <div className="flex flex-wrap items-center gap-2">
+            <Link to={`/reviewer/investigations/reports/${report.id}`}>
+              <Button size="sm" className="text-xs">
+                <ShieldAlert className="size-3.5" />
+                Investigation Workspace
               </Button>
             </Link>
-          ) : undefined
+            {linkedComplaint && (
+              <Link to={`/reviewer/complaints/${linkedComplaint.id}`}>
+                <Button size="sm" variant="outline" className="text-xs">
+                  <MessageSquare className="size-3.5" />
+                  Linked Complaint #{linkedComplaint.id}
+                </Button>
+              </Link>
+            )}
+          </div>
         }
       />
 

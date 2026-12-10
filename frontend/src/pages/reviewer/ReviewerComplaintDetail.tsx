@@ -178,12 +178,20 @@ export default function ReviewerComplaintDetail() {
         restaurantCity={complaint.restaurant.city}
         submittedAt={complaint.submitted_at}
         actionSlot={
-          <Link to={`/reviewer/reports/${complaint.food_report.id}`}>
-            <Button size="sm" variant="outline" className="text-xs">
-              <FileText className="size-3.5" />
-              Linked Report #{complaint.food_report.id}
-            </Button>
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link to={`/reviewer/investigations/complaints/${complaint.id}`}>
+              <Button size="sm" className="text-xs">
+                <ShieldAlert className="size-3.5" />
+                Investigation Workspace
+              </Button>
+            </Link>
+            <Link to={`/reviewer/reports/${complaint.food_report.id}`}>
+              <Button size="sm" variant="outline" className="text-xs">
+                <FileText className="size-3.5" />
+                Linked Report #{complaint.food_report.id}
+              </Button>
+            </Link>
+          </div>
         }
       />
 

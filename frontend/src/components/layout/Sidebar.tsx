@@ -1,13 +1,31 @@
 import { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, LogOut } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
 import { cn } from '@/lib/cn'
 import { useTranslation } from '@/i18n/LanguageContext'
 import { useAuth } from '@/context/AuthContext'
+import { http } from '@/lib/http'
 import { BRAND, getNavItems } from './navConfig'
+import type { Notification } from '@/types/notification'
 import type { UserRole } from '@/types/user'
 
 const STORAGE_KEY = 'foodguard.sidebar.collapsed'
+
+/** Lightweight hook shared by sidebar — same query key as useNotifications so the
+ *  two share the same React-Query cache entry and never make duplicate requests. */
+function useSidebarUnreadCount() {
+  const { isAuthenticated } = useAuth()
+  const { data } = useQuery({
+    queryKey: ['notifications'],
+    queryFn: () => http.get<Notification[]>('/notifications/').then((r) => r.data),
+    enabled: isAuthenticated,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+    staleTime: 30_000,
+  })
+  return data ? data.filter((n) => !n.is_read).length : 0
+}
 
 interface SidebarProps {
   role: UserRole
@@ -18,6 +36,7 @@ export function Sidebar({ role, onCollapsedChange }: SidebarProps) {
   const items = getNavItems(role)
   const t = useTranslation()
   const { logout } = useAuth()
+  const unreadCount = useSidebarUnreadCount()
 
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
@@ -103,21 +122,39 @@ export function Sidebar({ role, onCollapsedChange }: SidebarProps) {
           >
             {({ isActive }) => (
               <>
-                <item.icon
-                  className={cn(
-                    'shrink-0 transition-transform duration-200',
-                    collapsed ? 'size-5' : 'size-4.5',
-                    !isActive && 'group-hover:scale-110',
+                <div className="relative shrink-0">
+                  <item.icon
+                    className={cn(
+                      'shrink-0 transition-transform duration-200',
+                      collapsed ? 'size-5' : 'size-4.5',
+                      !isActive && 'group-hover:scale-110',
+                    )}
+                    aria-hidden="true"
+                  />
+                  {/* Unread badge on the icon */}
+                  {item.badge === 'notifications' && unreadCount > 0 && (
+                    <span
+                      className="absolute -right-1.5 -top-1.5 flex min-w-[16px] items-center justify-center rounded-full bg-danger-500 px-1 py-px text-[9px] font-bold leading-none text-white"
+                      aria-label={t('topbar.unreadCount', { count: unreadCount })}
+                    >
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
                   )}
-                  aria-hidden="true"
-                />
+                </div>
                 {!collapsed && (
                   <span className="truncate text-sm font-medium">{t(item.labelKey)}</span>
+                )}
+                {/* Unread count label in expanded view */}
+                {!collapsed && item.badge === 'notifications' && unreadCount > 0 && (
+                  <span className="ml-auto flex min-w-[20px] items-center justify-center rounded-full bg-danger-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
                 )}
                 {/* Tooltip on collapsed */}
                 {collapsed && (
                   <span className="pointer-events-none absolute left-full ml-3 z-50 whitespace-nowrap rounded-lg bg-neutral-900 px-2.5 py-1.5 text-xs font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100">
                     {t(item.labelKey)}
+                    {item.badge === 'notifications' && unreadCount > 0 && ` (${unreadCount})`}
                   </span>
                 )}
               </>

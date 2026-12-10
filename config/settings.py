@@ -114,6 +114,7 @@ INSTALLED_APPS = [
     "notifications",
     "analytics",
     "food_safety_officers",
+    "investigations",
 ]
 
 
@@ -429,6 +430,32 @@ AI_CONFIDENCE_THRESHOLD = float(os.getenv("AI_CONFIDENCE_THRESHOLD", "0.70"))
 # translation. Set to a real provider name once one is actually configured.
 
 TRANSLATION_PROVIDER = os.getenv("TRANSLATION_PROVIDER", "none")
+
+
+# ============================================================
+# SMS NOTIFICATIONS
+# ============================================================
+# Provider abstraction: "none" (default), "msg91" (India DLT-compliant),
+# or "twilio". Credentials MUST come from environment variables — never
+# hardcode keys/tokens here. When "none" or credentials are missing, SMS
+# sends are marked SKIPPED_UNCONFIGURED rather than pretending delivery.
+
+SMS_PROVIDER = os.getenv("SMS_PROVIDER", "none").strip().lower()
+SMS_DEFAULT_COUNTRY_CODE = os.getenv("SMS_DEFAULT_COUNTRY_CODE", "+91").strip()
+SMS_REQUEST_TIMEOUT_SECONDS = int(os.getenv("SMS_REQUEST_TIMEOUT_SECONDS", "5"))
+
+# MSG91 (recommended for India)
+MSG91_AUTH_KEY = os.getenv("MSG91_AUTH_KEY", "").strip()
+MSG91_TEMPLATE_ID = os.getenv("MSG91_TEMPLATE_ID", "").strip()
+MSG91_SENDER_ID = os.getenv("MSG91_SENDER_ID", "").strip()
+MSG91_FLOW_URL = os.getenv(
+    "MSG91_FLOW_URL", "https://control.msg91.com/api/v5/flow"
+).strip()
+
+# Twilio (global / India REST API alternative)
+TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+TWILIO_FROM_NUMBER = os.getenv("TWILIO_FROM_NUMBER", "").strip()
 
 
 # ============================================================

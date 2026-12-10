@@ -9,7 +9,6 @@ import {
   ShieldAlert,
   SortAsc,
   SortDesc,
-  TrendingUp,
 } from 'lucide-react'
 import { AppShell } from '@/components/layout/AppShell'
 import { ComplaintCard } from '@/components/complaints/ComplaintCard'

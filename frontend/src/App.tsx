@@ -27,6 +27,9 @@ import MyFeedback from '@/pages/customer/MyFeedback'
 import RestaurantDashboard from '@/pages/restaurant/RestaurantDashboard'
 import RestaurantCreate from '@/pages/restaurant/RestaurantCreate'
 import RestaurantEdit from '@/pages/restaurant/RestaurantEdit'
+import RestaurantNotifications from '@/pages/restaurant/RestaurantNotifications'
+import RestaurantComplaintsList from '@/pages/restaurant/RestaurantComplaintsList'
+import RestaurantComplaintDetail from '@/pages/restaurant/RestaurantComplaintDetail'
 
 import ReviewerDashboard from '@/pages/reviewer/ReviewerDashboard'
 import ReviewerReportsList from '@/pages/reviewer/ReviewerReportsList'
@@ -34,6 +37,7 @@ import ReviewerReportDetail from '@/pages/reviewer/ReviewerReportDetail'
 import ReviewerComplaintsList from '@/pages/reviewer/ReviewerComplaintsList'
 import ReviewerComplaintDetail from '@/pages/reviewer/ReviewerComplaintDetail'
 import ReviewerRestaurants from '@/pages/reviewer/ReviewerRestaurants'
+import InvestigationWorkspace from '@/pages/reviewer/InvestigationWorkspace'
 
 import AdminDashboard from '@/pages/admin/AdminDashboard'
 
@@ -171,12 +175,12 @@ export default function App() {
         }
       />
 
-      {/* Notifications */}
+      {/* Notifications — role-aware routing; Restaurant Owner uses /restaurant/notifications */}
       <Route
         path="/notifications"
         element={
           <ProtectedRoute>
-            <RoleGuard allow={['CUSTOMER']}>
+            <RoleGuard allow={['CUSTOMER', 'REVIEWER', 'ADMIN']}>
               <Notifications />
             </RoleGuard>
           </ProtectedRoute>
@@ -248,6 +252,36 @@ export default function App() {
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/restaurant/notifications"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allow={['RESTAURANT_USER']}>
+              <RestaurantNotifications />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/restaurant/complaints"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allow={['RESTAURANT_USER']}>
+              <RestaurantComplaintsList />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/restaurant/complaints/:id"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allow={['RESTAURANT_USER']}>
+              <RestaurantComplaintDetail />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
 
       {/* Reviewer / Admin */}
       <Route
@@ -306,6 +340,26 @@ export default function App() {
           <ProtectedRoute>
             <RoleGuard allow={['REVIEWER', 'ADMIN']}>
               <ReviewerRestaurants />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/reviewer/investigations/reports/:reportId"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allow={['REVIEWER', 'ADMIN']}>
+              <InvestigationWorkspace />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/reviewer/investigations/complaints/:complaintId"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allow={['REVIEWER', 'ADMIN']}>
+              <InvestigationWorkspace />
             </RoleGuard>
           </ProtectedRoute>
         }

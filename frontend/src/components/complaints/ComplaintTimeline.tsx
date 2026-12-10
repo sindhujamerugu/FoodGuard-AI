@@ -15,7 +15,6 @@
  *  - Never fabricate escalation data
  *  - Never call GET /api/v1/escalations/ (REVIEWER-only endpoint)
  */
-import { type ReactElement } from 'react'
 import {
   CheckCircle2,
   Clock,

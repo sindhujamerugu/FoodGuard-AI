@@ -153,6 +153,15 @@ class Complaint(models.Model):
         verbose_name="resolved at",
     )
 
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="resolved_complaints",
+        verbose_name="resolved by",
+    )
+
     # ------------------------------------------------------------------
     # Meta
     # ------------------------------------------------------------------
@@ -189,3 +198,51 @@ class Complaint(models.Model):
     @property
     def is_resolved(self) -> bool:
         return self.status in (self.Status.RESOLVED, self.Status.CLOSED)
+
+
+class ComplaintResponse(models.Model):
+    """
+    An optional response submitted by the verified restaurant owner
+    for a complaint filed against their restaurant.
+
+    Business rules:
+    - Only one response per (complaint, owner) pair.
+    - Owner cannot change complaint status, priority, or resolution_notes.
+    - Response is visible to the customer and reviewer.
+    - Reviewer notes (resolution_notes on Complaint) are distinct and
+      never overwritten by an owner response.
+    """
+
+    complaint = models.ForeignKey(
+        "Complaint",
+        on_delete=models.CASCADE,
+        related_name="owner_responses",
+        verbose_name="complaint",
+    )
+
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="complaint_responses",
+        verbose_name="restaurant owner",
+    )
+
+    response_text = models.TextField(verbose_name="response text")
+
+    submitted_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at   = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "complaint response"
+        verbose_name_plural = "complaint responses"
+        # One response per owner per complaint
+        constraints = [
+            models.UniqueConstraint(
+                fields=["complaint", "owner"],
+                name="unique_response_per_owner_per_complaint",
+            )
+        ]
+        ordering = ["-submitted_at"]
+
+    def __str__(self) -> str:
+        return f"Response by owner_id={self.owner_id} on complaint_id={self.complaint_id}"

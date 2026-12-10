@@ -57,6 +57,8 @@ function fakeReport(id: number, title: string, status: any = 'SUBMITTED', priori
     title,
     description: 'Report description',
     image: 'https://example.com/food.jpg',
+    location_lat: null,
+    location_lng: null,
     status,
     priority,
     created_at: '2026-02-01T10:00:00Z',

@@ -124,6 +124,7 @@ _VALID_PAYLOAD = lambda report_pk: {
 class TestComplaintModel(APITestCase):
 
     def setUp(self):
+        from django.utils import timezone
         self.customer = make_user()
         self.report = make_submitted_report(self.customer)
 
@@ -221,6 +222,7 @@ class TestComplaintService(APITestCase):
 class TestComplaintCreate(APITestCase):
 
     def setUp(self):
+        from django.utils import timezone
         self.customer = make_user()
         self.other_customer = make_user()
         self.restaurant = make_restaurant()
@@ -315,6 +317,7 @@ class TestComplaintCreate(APITestCase):
 class TestComplaintAccess(APITestCase):
 
     def setUp(self):
+        from django.utils import timezone
         self.customer = make_user()
         self.other_customer = make_user()
         self.reviewer = make_user(role=User.Role.REVIEWER)
@@ -397,6 +400,7 @@ class TestComplaintAccess(APITestCase):
 class TestComplaintWorkflow(APITestCase):
 
     def setUp(self):
+        from django.utils import timezone
         self.customer = make_user()
         self.reviewer = make_user(role=User.Role.REVIEWER)
         self.admin_user = make_user(role=User.Role.ADMIN)
@@ -468,6 +472,7 @@ class TestComplaintWorkflow(APITestCase):
 class TestComplaintUpdate(APITestCase):
 
     def setUp(self):
+        from django.utils import timezone
         self.customer = make_user()
         self.reviewer = make_user(role=User.Role.REVIEWER)
         self.restaurant = make_restaurant()
@@ -527,6 +532,7 @@ class TestComplaintUpdate(APITestCase):
 class TestComplaintResponse(APITestCase):
 
     def setUp(self):
+        from django.utils import timezone
         self.customer = make_user()
         self.restaurant = make_restaurant()
         self.report = make_submitted_report(self.customer, self.restaurant)
@@ -604,6 +610,7 @@ class TestComplaintMultilingual(APITestCase):
 class TestComplaintPersistence(APITestCase):
 
     def setUp(self):
+        from django.utils import timezone
         self.customer = make_user()
         self.restaurant = make_restaurant()
         self.report = make_submitted_report(self.customer, self.restaurant)
@@ -630,6 +637,7 @@ class TestComplaintPersistence(APITestCase):
 class TestComplaintRelationships(APITestCase):
 
     def setUp(self):
+        from django.utils import timezone
         self.customer = make_user()
         self.restaurant = make_restaurant()
         self.report = make_submitted_report(self.customer, self.restaurant)
@@ -659,3 +667,65 @@ class TestComplaintRelationships(APITestCase):
         self.assertEqual(
             resp.json()["customer"]["email"], self.customer.email
         )
+
+
+@override_settings(MEDIA_ROOT=TEMP_MEDIA)
+class TestStageAComplaintHardening(APITestCase):
+    """Stage A tests covering M1 (CLOSED immutability) and H1 (null customer)."""
+
+    def setUp(self):
+        from django.utils import timezone
+        self.customer = make_user()
+        self.reviewer = make_user(role=User.Role.REVIEWER)
+        self.restaurant = make_restaurant()
+        self.report = FoodReport.objects.create(
+            customer=self.customer,
+            restaurant=self.restaurant,
+            title="Stale dish",
+            description="Smelled off.",
+            image=make_png_upload(),
+            status=FoodReport.Status.SUBMITTED,
+        )
+        self.complaint = Complaint.objects.create(
+            food_report=self.report,
+            customer=self.customer,
+            restaurant=self.restaurant,
+            title="Stale dish complaint",
+            description="Formal complaint.",
+            category=Complaint.Category.SPOILAGE,
+            status=Complaint.Status.CLOSED,
+            resolved_at=timezone.now(),
+        )
+
+    def test_m1_closed_complaint_blocks_partial_updates_without_status(self):
+        resp = self.client.patch(
+            DETAIL_URL(self.complaint.pk),
+            {"priority": Complaint.Priority.HIGH, "resolution_notes": "Edited after close"},
+            format="json",
+            **auth(self.reviewer),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_h1_null_customer_status_transition_succeeds_without_notification_crash(self):
+        orphan_report = FoodReport.objects.create(
+            customer=None,
+            restaurant=self.restaurant,
+            title="Deleted customer report",
+            description="Submitted before account deletion.",
+            image=make_png_upload(),
+            status=FoodReport.Status.SUBMITTED,
+        )
+        orphan_complaint = Complaint.objects.create(
+            food_report=orphan_report,
+            customer=None,
+            restaurant=self.restaurant,
+            title="Orphan customer complaint",
+            description="Customer account removed.",
+            category=Complaint.Category.HYGIENE,
+            status=Complaint.Status.SUBMITTED,
+        )
+        updated = ComplaintService().update(
+            orphan_complaint,
+            {"status": Complaint.Status.UNDER_REVIEW},
+        )
+        self.assertEqual(updated.status, Complaint.Status.UNDER_REVIEW)

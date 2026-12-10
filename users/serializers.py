@@ -39,6 +39,7 @@ class RegisterSerializer(serializers.ModelSerializer):
         extra_kwargs = {
             "first_name": {"required": True},
             "last_name": {"required": True},
+            "preferred_language": {"required": False, "default": User.Language.ENGLISH},
         }
 
     # ------------------------------------------------------------------

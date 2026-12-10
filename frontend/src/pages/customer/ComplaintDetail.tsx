@@ -49,12 +49,10 @@ import { useComplaint } from '@/hooks/useComplaints'
 import { useReport } from '@/hooks/useReports'
 import { useAIAnalysis } from '@/hooks/useAIAnalysis'
 import { useNotifications } from '@/hooks/useNotifications'
-import { useOfficerAssignment } from '@/hooks/useOfficerAssignment'
 import { useFeedback } from '@/hooks/useFeedback'
 import { useTranslation, type TranslationKey } from '@/i18n'
 import { formatDate, formatDateTime } from '@/lib/format'
 import { cn } from '@/lib/cn'
-import type { Complaint } from '@/types/complaint'
 
 // ── Category labels ───────────────────────────────────────────────────────────
 
@@ -111,7 +109,6 @@ function SectionCard({
 // ── AI Assessment section ─────────────────────────────────────────────────────
 
 function AISection({ reportId }: { reportId: number }) {
-  const { t } = useTranslation()
   const { data: analysis, isLoading, isError, error, refetch } = useAIAnalysis(reportId)
   const is404 = axios.isAxiosError(error) && error.response?.status === 404
 
@@ -176,8 +173,7 @@ function locationString(report: { location_lat?: string | null; location_lng?: s
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function ComplaintDetail() {
-  const { t } = useTranslation()
-  const { language } = t
+  const { t, language } = useTranslation()
   const { id } = useParams<{ id: string }>()
   const complaintId = Number(id)
 

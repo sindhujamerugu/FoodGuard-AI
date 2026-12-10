@@ -60,7 +60,7 @@ class AnalyzeReportView(APIView):
 
         try:
             service = AIAnalysisService()
-            analysis = service.analyze_food_report(report)
+            analysis = service.analyze_food_report(report, triggered_by=request.user)
         except AnalysisError as exc:
             return Response(
                 {"detail": str(exc)},
