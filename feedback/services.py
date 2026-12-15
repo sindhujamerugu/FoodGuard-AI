@@ -71,7 +71,6 @@ class FeedbackService:
 
         # Notify reviewers/admins of new feedback + confirm to customer
         try:
-            from notifications.models import Notification
             from notifications.services import NotificationService
             svc = NotificationService()
             svc.notify(

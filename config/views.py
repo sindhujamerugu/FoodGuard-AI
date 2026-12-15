@@ -1,4 +1,4 @@
-"""Lightweight, unauthenticated endpoints for container/orchestrator health checks."""
+"""Lightweight, unauthenticated endpoints for service health checks."""
 
 from django.db import connection
 from django.http import JsonResponse

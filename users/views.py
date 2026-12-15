@@ -12,7 +12,6 @@ from users.serializers import (
     LoginSerializer,
     LogoutSerializer,
     RegisterSerializer,
-    UpdatePreferredLanguageSerializer,
     UserProfileUpdateSerializer,
     UserResponseSerializer,
 )

@@ -24,7 +24,6 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from complaints.models import Complaint
 from escalation.models import Escalation
-from escalation.services import EscalationError, EscalationService
 from food_reports.models import FoodReport
 from restaurants.models import Restaurant
 from users.models import User

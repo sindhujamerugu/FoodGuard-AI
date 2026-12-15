@@ -22,7 +22,6 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from complaints.models import Complaint
 from feedback.models import Feedback
-from feedback.services import FeedbackError, FeedbackService
 from food_reports.models import FoodReport
 from restaurants.models import Restaurant
 from users.models import User

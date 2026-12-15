@@ -7,7 +7,7 @@ from rest_framework.views import APIView
 
 from django.db.models import Q
 from users.models import User
-from complaints.models import Complaint, ComplaintInvestigation, ReviewerActivity
+from complaints.models import Complaint, ReviewerActivity
 from complaints.permissions import CanReviewComplaint, ComplaintListCreatePermission, IsComplaintOwner
 from complaints.serializers import (
     ComplaintCreateSerializer,

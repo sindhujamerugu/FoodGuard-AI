@@ -177,7 +177,8 @@ export const te: Partial<Record<TranslationKey, string>> = {
   'dashboard.customer.quickActionComplaints': 'నా ఫిర్యాదులు ట్రాక్ చేయండి',
   'dashboard.customer.quickActionComplaintsDesc': 'ఫిర్యాదు స్థితి మరియు నవీకరణలను పర్యవేక్షించండి',
   'dashboard.customer.quickActionProfile': 'నా ప్రొఫైల్ చూడండి',
-  'dashboard.customer.quickActionProfileDesc': 'మీ ఖాతా మరియు ప్రాధాన్యతలను నిర్వహించండి','reports.list.title': 'నివేదికలు',
+  'dashboard.customer.quickActionProfileDesc': 'మీ ఖాతా మరియు ప్రాధాన్యతలను నిర్వహించండి',
+  'reports.list.title': 'నివేదికలు',
   'reports.list.filterAllStatuses': 'అన్ని స్థితులు',
   'reports.list.filterByStatusAria': 'స్థితి ఆధారంగా ఫిల్టర్ చేయండి',
   'reports.form.newReport': 'కొత్త నివేదిక',
@@ -469,6 +470,4 @@ export const te: Partial<Record<TranslationKey, string>> = {
   'complaints.timeline.pending':           'ఇంకా చేరలేదు',
   'complaints.timeline.active':            'పురోగమిస్తోంది',
   'nav.activity': 'Activity',
-  'dashboard.customer.quickActionProfileDesc': 'Manage your account and preferences',
-  'reports.list.title': 'Reports',
 }

@@ -194,8 +194,7 @@ Every Django app with business logic uses a dedicated `services.py`. Views are t
 - 72 ML pipeline unit tests (no DB required)
 
 ### ✅ Infrastructure & DevOps
-- Docker Compose for local dev (PostgreSQL 16, Django backend)
-- Dockerfile (Python 3.12-slim, non-root user, health check via `/healthz/`)
+- Native local development on Windows (Python + PostgreSQL + Node.js/Vite)
 - Render Blueprint (`render.yaml`) for one-click backend deploy
 - Vercel config (`frontend/vercel.json`) for SPA routing
 - OpenAPI schema auto-generated at `/api/schema/` with Swagger UI + ReDoc
@@ -445,7 +444,7 @@ data/
 
 ### Prerequisites
 - Python 3.12+
-- Docker Desktop (for PostgreSQL)
+- PostgreSQL 16+ (installed natively on Windows, listening on port `5432`)
 - Node.js 20+ (for frontend)
 - Git
 
@@ -461,16 +460,13 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 2. Start PostgreSQL via Docker
-```bash
-docker-compose up -d foodguard_db_new
-```
-This starts PostgreSQL 16 on port **5434** with `foodguard_db / foodguard_user / foodguard_password`.
+### 2. Configure Local PostgreSQL
+Ensure your local PostgreSQL service is running on port **5432** and has database `foodguard_db` owned by `foodguard_user` (password `foodguard_password`, or customize in `.env`).
 
 ### 3. Configure Environment
 ```bash
 copy .env.example .env
-# Edit .env if needed — defaults work for local dev
+# Edit .env if needed — defaults target local PostgreSQL on port 5432
 ```
 
 ### 4. Run Migrations & Bootstrap
@@ -483,15 +479,14 @@ python manage.py seed_restaurants   # optional: sample restaurant data
 
 ### 5. Start the Dev Server
 ```bash
-python manage.py runserver 8001
+python manage.py runserver 8000
 ```
 
-API available at `http://localhost:8001/api/v1/`  
-Swagger UI at `http://localhost:8001/api/docs/`
+API available at `http://127.0.0.1:8000/api/v1/`  
+Swagger UI at `http://127.0.0.1:8000/api/docs/`
 
 ### 6. (Optional) Install PyTorch for Real Inference
 ```bash
-# See pip_torch_install.txt for exact commands
 pip install torch==2.14.0 torchvision==0.29.0 --index-url https://download.pytorch.org/whl/cpu
 
 # Train a synthetic model to verify the pipeline
@@ -513,7 +508,7 @@ cd frontend
 npm install
 
 # Create frontend/.env.local
-echo VITE_API_URL=http://localhost:8001 > .env.local
+echo VITE_API_URL=http://127.0.0.1:8000 > .env.local
 
 npm run dev
 ```
@@ -537,7 +532,7 @@ Copy `.env.example` to `.env`. Key variables:
 | `DATABASE_USER` | `foodguard_user` | PostgreSQL username |
 | `DATABASE_PASSWORD` | `foodguard_password` | PostgreSQL password |
 | `DATABASE_HOST` | `127.0.0.1` | PostgreSQL host |
-| `DATABASE_PORT` | `5434` | PostgreSQL port |
+| `DATABASE_PORT` | `5432` | PostgreSQL port |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | Comma-separated frontend origins |
 | `FOOD_QUALITY_MODEL_DIR` | `models/food_quality/` | Path to trained model artifacts |
 | `AI_CONFIDENCE_THRESHOLD` | `0.70` | Minimum confidence for non-HUMAN_REVIEW result |
@@ -682,8 +677,6 @@ FoodGuard-AI/
 │   ├── deployment/           # Render + Vercel deployment guide
 │   └── ml/                   # ML training pipeline docs
 │
-├── docker-compose.yml        # Local dev: PostgreSQL 16 + Django backend
-├── Dockerfile                # Production container image
 ├── render.yaml               # Render Blueprint (one-click backend deploy)
 ├── requirements.txt          # Backend dependencies (no PyTorch)
 ├── requirements-render.txt   # Backend + PyTorch (CPU) for Render

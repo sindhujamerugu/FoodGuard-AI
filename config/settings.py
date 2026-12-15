@@ -35,7 +35,7 @@ if _env_file.exists():
 
 _INSECURE_DEFAULT_SECRET_KEY = "django-insecure-foodguard-dev-only-change-in-production"
 
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", _INSECURE_DEFAULT_SECRET_KEY)
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY") or _INSECURE_DEFAULT_SECRET_KEY
 
 DEBUG = os.getenv("DJANGO_DEBUG", "True").lower() == "true"
 
@@ -191,9 +191,8 @@ ASGI_APPLICATION = "config.asgi.application"
 # DATABASE — PostgreSQL
 # ============================================================
 # Local development: individual DATABASE_NAME/USER/PASSWORD/HOST/PORT env
-# vars, unchanged (defaults match the FoodGuard isolated dev instance on
-# port 5434; override DATABASE_PORT for a differently-configured local
-# Postgres, e.g. DATABASE_PORT=5432).
+# vars (defaults match local PostgreSQL on port 5432; override DATABASE_PORT
+# if your local PostgreSQL instance listens on another port).
 #
 # Hosted deployment (Render, etc.): set DATABASE_URL and it takes priority
 # over the individual vars — this is exactly the single env var Render
@@ -218,7 +217,7 @@ else:
             "USER": os.getenv("DATABASE_USER", "foodguard_user"),
             "PASSWORD": os.getenv("DATABASE_PASSWORD", "foodguard_password"),
             "HOST": os.getenv("DATABASE_HOST", "127.0.0.1"),
-            "PORT": os.getenv("DATABASE_PORT", "5434"),
+            "PORT": os.getenv("DATABASE_PORT", "5432"),
         }
     }
 
@@ -290,11 +289,10 @@ MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 # Django's static() helper (wired up in config/urls.py) is not efficient at
-# real scale, but for this MVP — no reverse proxy or object storage in
-# front of the container yet — it is the minimum needed to make uploaded
+# real scale, but for this MVP — without a reverse proxy or object storage in
+# front of the app yet — it is the minimum needed to make uploaded
 # report images reachable at all outside DEBUG. Set this to False once
-# nginx / a CDN / object storage takes over serving MEDIA_URL directly, per
-# the Dockerfile's deployment notes.
+# nginx / a CDN / object storage takes over serving MEDIA_URL directly.
 SERVE_MEDIA_VIA_DJANGO = os.getenv("SERVE_MEDIA_VIA_DJANGO", "True").lower() == "true"
 
 
@@ -412,7 +410,7 @@ else:
 # ai_analysis falls back to the mock implementation when they're absent.
 
 FOOD_QUALITY_MODEL_DIR = Path(
-    os.getenv("FOOD_QUALITY_MODEL_DIR", str(BASE_DIR / "models" / "food_quality"))
+    os.getenv("FOOD_QUALITY_MODEL_DIR") or str(BASE_DIR / "models" / "food_quality")
 )
 
 # Below this confidence, AI results are forced to HUMAN_REVIEW regardless of

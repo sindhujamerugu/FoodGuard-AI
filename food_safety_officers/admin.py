@@ -15,7 +15,6 @@ Admin sections
 """
 from django.contrib import admin
 from django.utils.html import format_html
-from django.utils import timezone
 
 from food_safety_officers.models import (
     EscalationEvent,
