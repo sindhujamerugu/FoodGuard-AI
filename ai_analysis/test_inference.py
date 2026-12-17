@@ -17,7 +17,7 @@ Verifies:
   13. corrupt/missing image path returns HUMAN_REVIEW (no crash)
   14. repeated calls use same model object (singleton)
   15. AIAnalysisService._run_analysis uses real model when artifacts present
-  16. AIAnalysisService falls back to mock when artifact is absent (monkey-patched)
+  16. AIAnalysisService reports MODEL_NOT_AVAILABLE when artifacts are absent
   17. message never claims scientific certainty
   18. response has no password / secret fields
 
@@ -58,7 +58,7 @@ from ai_analysis.inference import (
     run_inference,
 )
 from ai_analysis.models import AIAnalysis
-from ai_analysis.services import AIAnalysisService, _MOCK_RESULT, _MODEL_PT as SVC_MODEL_PT
+from ai_analysis.services import AIAnalysisService, ModelNotAvailableError, _MODEL_PT as SVC_MODEL_PT
 
 VALID_RISKS   = {r.value for r in AIAnalysis.Risk}
 VALID_CLASSES = {"normal", "spoilage_indicator", "mold_like_growth", "uncertain"}
@@ -70,8 +70,12 @@ FORBIDDEN_KEYS = {"password", "secret_key", "token", "hash"}
 # test class left unskipped, so its failure is the single clear signal that
 # real-model integration is pending real artifacts.
 _MODEL_ARTIFACT_MISSING_REASON = (
-    None if (_MODEL_PT.exists() and _LABEL_MAP.exists())
-    else "model.pt/label_map.json not present — real-model integration pending"
+    None if (
+        _MODEL_PT.exists()
+        and _LABEL_MAP.exists()
+        and (_MODEL_PT.parent / "train_config.json").exists()
+    )
+    else "trained model artifacts are incomplete — real-model integration pending"
 )
 
 
@@ -254,7 +258,7 @@ class TestServiceIntegration(unittest.TestCase):
     def test_21_service_uses_real_model_when_artifact_exists(self):
         """When model.pt exists, _run_analysis must call _run_real_analysis."""
         svc = AIAnalysisService()
-        # model.pt exists → it must NOT return the mock result
+        # A configured model must dispatch through the real inference path.
         with patch("ai_analysis.services._run_real_analysis") as mock_real:
             mock_real.return_value = {
                 "food": "normal", "risk": "LOW", "confidence": 0.99,
@@ -268,15 +272,16 @@ class TestServiceIntegration(unittest.TestCase):
             svc._run_analysis(_FakeReport())
             mock_real.assert_called_once()
 
-    def test_22_service_falls_back_to_mock_when_no_artifact(self):
-        """When model.pt is absent, _run_analysis must return mock result."""
+    def test_22_service_reports_unavailable_when_artifact_missing(self):
+        """Missing model artifacts must never be reported as a successful assessment."""
         svc = AIAnalysisService()
         with patch("ai_analysis.services._MODEL_PT") as mock_pt:
-            mock_pt.exists.return_value = False
+            mock_pt.is_file.return_value = False
             class _FakeReport:
                 image = type("img", (), {"path": "/fake/path.jpg", "name": "path.jpg"})()
-            result = svc._run_analysis(_FakeReport())
-            self.assertEqual(result["model_name"], "mock-foodguard-ai")
+            with self.assertRaises(ModelNotAvailableError) as error:
+                svc._run_analysis(_FakeReport())
+            self.assertEqual(error.exception.code, "MODEL_NOT_AVAILABLE")
 
 
 if __name__ == "__main__":

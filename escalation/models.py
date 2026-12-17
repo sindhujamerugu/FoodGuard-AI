@@ -80,6 +80,8 @@ class Escalation(models.Model):
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="created_escalations",
         verbose_name="created by",
     )
@@ -138,6 +140,24 @@ class Escalation(models.Model):
         verbose_name="resolved at",
     )
 
+    is_auto_escalated = models.BooleanField(
+        default=False,
+        db_index=True,
+        verbose_name="auto-escalated by SLA monitor",
+    )
+
+    sla_breached_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="SLA breached at",
+    )
+
+    last_auto_escalated_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="last auto-escalated at",
+    )
+
     # ------------------------------------------------------------------
     # Meta
     # ------------------------------------------------------------------
@@ -179,3 +199,68 @@ class Escalation(models.Model):
     @property
     def is_resolved(self) -> bool:
         return self.status in (self.Status.RESOLVED, self.Status.CLOSED)
+
+
+class EscalationHistory(models.Model):
+    """
+    Append-only audit history for Escalation lifecycle events:
+    creation, automatic SLA escalation, reassignment, level changes, resolution, closure.
+    """
+
+    class Action(models.TextChoices):
+        CREATED = "CREATED", "Created"
+        AUTO_ESCALATED = "AUTO_ESCALATED", "Automatically Escalated (SLA)"
+        REASSIGNED = "REASSIGNED", "Reassigned"
+        LEVEL_CHANGED = "LEVEL_CHANGED", "Escalation Level Changed"
+        STATUS_CHANGED = "STATUS_CHANGED", "Status Changed"
+        RESOLVED = "RESOLVED", "Resolved"
+        CLOSED = "CLOSED", "Closed"
+
+    escalation = models.ForeignKey(
+        Escalation,
+        on_delete=models.CASCADE,
+        related_name="history",
+        verbose_name="escalation",
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="escalation_history_actions",
+        verbose_name="actor",
+    )
+    action = models.CharField(
+        max_length=20,
+        choices=Action.choices,
+        db_index=True,
+    )
+    from_level = models.CharField(max_length=10, blank=True, default="")
+    to_level = models.CharField(max_length=10, blank=True, default="")
+    previous_assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    new_assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    previous_status = models.CharField(max_length=10, blank=True, default="")
+    new_status = models.CharField(max_length=10, blank=True, default="")
+    reason = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "escalation_history"
+        ordering = ["created_at", "id"]
+        verbose_name = "escalation history entry"
+        verbose_name_plural = "escalation history entries"
+
+    def __str__(self) -> str:
+        return f"Escalation #{self.escalation_id} [{self.action}]"

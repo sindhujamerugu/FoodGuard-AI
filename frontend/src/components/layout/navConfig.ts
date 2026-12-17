@@ -22,6 +22,7 @@ const CUSTOMER_NAV: NavItem[] = [
 
 const RESTAURANT_NAV: NavItem[] = [
   { labelKey: 'nav.myRestaurants', to: '/restaurant', icon: Building2, end: true },
+  { labelKey: 'nav.notifications', to: '/notifications', icon: Bell },
   { labelKey: 'nav.profile', to: '/profile', icon: User },
 ]
 
@@ -31,7 +32,9 @@ const REVIEWER_NAV: NavItem[] = [
   { labelKey: 'nav.complaints', to: '/reviewer/complaints', icon: MessageSquare },
   { labelKey: 'nav.activity', to: '/reviewer/activity', icon: Clock3 },
   { labelKey: 'nav.notifications', to: '/reviewer/notifications', icon: Bell, badge: 'notifications' },
+  { labelKey: 'nav.escalations', to: '/reviewer/escalations', icon: Clock3 },
   { labelKey: 'nav.restaurants', to: '/reviewer/restaurants', icon: Building2 },
+  { labelKey: 'nav.feedbackModeration', to: '/reviewer/feedback', icon: Star },
   { labelKey: 'nav.profile', to: '/profile', icon: User },
 ]
 
@@ -45,7 +48,9 @@ const ADMIN_NAV: NavItem[] = [
   { labelKey: 'nav.complaints', to: '/reviewer/complaints', icon: MessageSquare },
   { labelKey: 'nav.activity', to: '/reviewer/activity', icon: Clock3 },
   { labelKey: 'nav.notifications', to: '/reviewer/notifications', icon: Bell, badge: 'notifications' },
+  { labelKey: 'nav.escalations', to: '/reviewer/escalations', icon: Clock3 },
   { labelKey: 'nav.restaurants', to: '/reviewer/restaurants', icon: Building2 },
+  { labelKey: 'nav.feedbackModeration', to: '/reviewer/feedback', icon: Star },
   { labelKey: 'nav.profile', to: '/profile', icon: User },
 ]
 

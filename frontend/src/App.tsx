@@ -27,6 +27,7 @@ import MyFeedback from '@/pages/customer/MyFeedback'
 import RestaurantDashboard from '@/pages/restaurant/RestaurantDashboard'
 import RestaurantCreate from '@/pages/restaurant/RestaurantCreate'
 import RestaurantEdit from '@/pages/restaurant/RestaurantEdit'
+import RestaurantComplaintDetail from '@/pages/restaurant/RestaurantComplaintDetail'
 
 import ReviewerDashboard from '@/pages/reviewer/ReviewerDashboard'
 import ReviewerReportsList from '@/pages/reviewer/ReviewerReportsList'
@@ -37,6 +38,8 @@ import ReviewerComplaintInvestigation from '@/pages/reviewer/ReviewerComplaintIn
 import ReviewerActivity from '@/pages/reviewer/ReviewerActivity'
 import ReviewerRestaurants from '@/pages/reviewer/ReviewerRestaurants'
 import ReviewerNotifications from '@/pages/reviewer/ReviewerNotifications'
+import ReviewerFeedback from '@/pages/reviewer/ReviewerFeedback'
+import ReviewerEscalations from '@/pages/reviewer/ReviewerEscalations'
 
 import AdminDashboard from '@/pages/admin/AdminDashboard'
 
@@ -179,7 +182,7 @@ export default function App() {
         path="/notifications"
         element={
           <ProtectedRoute>
-            <RoleGuard allow={['CUSTOMER']}>
+            <RoleGuard allow={['CUSTOMER', 'RESTAURANT_USER']}>
               <Notifications />
             </RoleGuard>
           </ProtectedRoute>
@@ -247,6 +250,16 @@ export default function App() {
           <ProtectedRoute>
             <RoleGuard allow={['RESTAURANT_USER']}>
               <RestaurantEdit />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/restaurant/complaints/:id"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allow={['RESTAURANT_USER']}>
+              <RestaurantComplaintDetail />
             </RoleGuard>
           </ProtectedRoute>
         }
@@ -339,6 +352,26 @@ export default function App() {
           <ProtectedRoute>
             <RoleGuard allow={['REVIEWER', 'ADMIN']}>
               <ReviewerNotifications />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/reviewer/escalations"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allow={['REVIEWER', 'ADMIN']}>
+              <ReviewerEscalations />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/reviewer/feedback"
+        element={
+          <ProtectedRoute>
+            <RoleGuard allow={['REVIEWER', 'ADMIN']}>
+              <ReviewerFeedback />
             </RoleGuard>
           </ProtectedRoute>
         }

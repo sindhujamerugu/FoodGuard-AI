@@ -25,6 +25,8 @@ Rules enforced here (never in views)
 import logging
 from datetime import timedelta
 
+from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from complaints.models import Complaint
@@ -57,6 +59,22 @@ class InvalidOfficerRoleError(OfficerAssignmentError):
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+def _compute_assignment_deadline(level: EscalationLevel, priority: str):
+    """
+    Compute deadline respecting both EscalationLevel.response_deadline_days
+    and priority-based SLA hours from settings.COMPLAINT_SLA_HOURS.
+    """
+    hours_map = getattr(
+        settings,
+        "COMPLAINT_SLA_HOURS",
+        {"CRITICAL": 12, "HIGH": 24, "MEDIUM": 72, "LOW": 120},
+    )
+    priority_delta = timedelta(hours=int(hours_map.get(priority, 72)))
+    level_delta = timedelta(days=level.response_deadline_days)
+    effective_delta = min(level_delta, priority_delta)
+    return timezone.now() + effective_delta
+
 
 def _next_enabled_level(current_level: EscalationLevel) -> EscalationLevel | None:
     """Return the next enabled EscalationLevel after current_level, or None if final."""
@@ -145,6 +163,13 @@ def assign_complaint(complaint: Complaint) -> OfficerComplaintAssignment | None:
 
     Never raises — failures are logged server-side only.
     """
+    if complaint.status in (
+        Complaint.Status.RESOLVED,
+        Complaint.Status.CLOSED,
+        Complaint.Status.REJECTED,
+    ):
+        return None
+
     try:
         mapping = RestaurantOfficerMapping.objects.select_related(
             "level_1_officer__level"
@@ -180,34 +205,46 @@ def assign_complaint(complaint: Complaint) -> OfficerComplaintAssignment | None:
         )
         return None
 
-    level    = officer.level
-    deadline = timezone.now() + timedelta(days=level.response_deadline_days)
+    level = officer.level
 
-    assignment = OfficerComplaintAssignment.objects.create(
-        complaint    = complaint,
-        officer      = officer,
-        level        = level,
-        status       = OfficerComplaintAssignment.AssignmentStatus.ASSIGNED,
-        deadline_at  = deadline,
-    )
+    with transaction.atomic():
+        locked_complaint = Complaint.objects.select_for_update().get(pk=complaint.pk)
+        if locked_complaint.status in (
+            Complaint.Status.RESOLVED,
+            Complaint.Status.CLOSED,
+            Complaint.Status.REJECTED,
+        ):
+            return None
 
-    # Append-only audit event
-    EscalationEvent.objects.create(
-        complaint        = complaint,
-        from_level       = None,   # initial — no previous level
-        to_level         = level,
-        from_officer     = None,
-        to_officer       = officer,
-        trigger          = EscalationEvent.TriggerType.AUTOMATIC,
-        reason           = "Complaint automatically assigned to Level-1 prototype officer.",
-        customer_message = (
-            f"Your complaint has been assigned for review by the designated "
-            f"authority: {officer.designation}."
-        ),
-    )
+        existing_assignment = _active_assignment(locked_complaint)
+        if existing_assignment is not None:
+            return existing_assignment
+
+        deadline = _compute_assignment_deadline(level, locked_complaint.priority)
+        assignment = OfficerComplaintAssignment.objects.create(
+            complaint=locked_complaint,
+            officer=officer,
+            level=level,
+            status=OfficerComplaintAssignment.AssignmentStatus.ASSIGNED,
+            deadline_at=deadline,
+        )
+
+        EscalationEvent.objects.create(
+            complaint=locked_complaint,
+            from_level=None,
+            to_level=level,
+            from_officer=None,
+            to_officer=officer,
+            trigger=EscalationEvent.TriggerType.AUTOMATIC,
+            reason="Complaint automatically assigned to Level-1 prototype officer.",
+            customer_message=(
+                f"Your complaint has been assigned for review by the designated "
+                f"authority: {officer.designation}."
+            ),
+        )
 
     _fire_notification(
-        complaint  = complaint,
+        complaint  = locked_complaint,
         officer    = officer,
         event_type = "OFFICER_ASSIGNED",
         message    = (
@@ -240,7 +277,11 @@ def escalate_assignment(
     complaint = assignment.complaint
 
     # Safety guards
-    if complaint.status in (Complaint.Status.RESOLVED, Complaint.Status.CLOSED):
+    if complaint.status in (
+        Complaint.Status.RESOLVED,
+        Complaint.Status.CLOSED,
+        Complaint.Status.REJECTED,
+    ):
         raise OfficerAssignmentError(
             f"Cannot escalate complaint #{complaint.pk} — it is already "
             f"'{complaint.get_status_display()}'."
@@ -252,82 +293,108 @@ def escalate_assignment(
 
     next_level = _next_enabled_level(assignment.level)
 
-    if next_level is None:
-        # Final level reached — no auto-invention of further levels
-        logger.warning(
-            "Complaint #%s has reached the final configured escalation level (%s). "
-            "No further auto-escalation is possible. Marking for administrative review.",
-            complaint.pk,
-            assignment.level.code,
+    with transaction.atomic():
+        locked = OfficerComplaintAssignment.objects.select_for_update().get(pk=assignment.pk)
+        complaint = Complaint.objects.select_for_update().get(pk=locked.complaint_id)
+        if complaint.status in (
+            Complaint.Status.RESOLVED,
+            Complaint.Status.CLOSED,
+            Complaint.Status.REJECTED,
+        ):
+            raise OfficerAssignmentError(
+                f"Cannot escalate complaint #{complaint.pk} — it is already "
+                f"'{complaint.get_status_display()}'."
+            )
+        if not locked.is_active:
+            raise OfficerAssignmentError(
+                f"Assignment #{assignment.pk} is no longer active."
+            )
+
+        if next_level is None:
+            if trigger == EscalationEvent.TriggerType.AUTOMATIC and EscalationEvent.objects.filter(
+                complaint=complaint,
+                from_level=locked.level,
+                to_level=locked.level,
+                trigger=EscalationEvent.TriggerType.AUTOMATIC,
+            ).exists():
+                return None
+
+            logger.warning(
+                "Complaint #%s has reached the final configured escalation level (%s). "
+                "No further auto-escalation is possible. Marking for administrative review.",
+                complaint.pk,
+                locked.level.code,
+            )
+            EscalationEvent.objects.create(
+                complaint            = complaint,
+                from_level           = locked.level,
+                to_level             = locked.level,
+                from_officer         = locked.officer,
+                to_officer           = None,
+                trigger              = trigger,
+                reason               = reason,
+                deadline_exceeded_at = locked.effective_deadline,
+                performed_by         = performed_by,
+                customer_message     = (
+                    "Your complaint has reached the highest configured authority level "
+                    "and is awaiting final administrative review."
+                ),
+            )
+            return None
+
+        if trigger == EscalationEvent.TriggerType.AUTOMATIC and EscalationEvent.objects.filter(
+            complaint=complaint,
+            to_level=next_level,
+            trigger=EscalationEvent.TriggerType.AUTOMATIC,
+        ).exists():
+            return None
+
+        next_officer = (
+            PrototypeOfficer.objects
+            .filter(level=next_level, is_active=True)
+            .select_related("user")
+            .first()
         )
-        # Keep existing assignment but record the event
+        if next_officer:
+            try:
+                _check_officer_user_role(next_officer)
+            except InvalidOfficerRoleError:
+                logger.warning(
+                    "Officer '%s' at level %s has ineligible role — "
+                    "falling back to previous officer for assignment.",
+                    next_officer.designation, next_level.code,
+                )
+                next_officer = None
+
+        now = timezone.now()
+        locked.status      = OfficerComplaintAssignment.AssignmentStatus.ESCALATED
+        locked.resolved_at = now
+        locked.save(update_fields=["status", "resolved_at", "updated_at"])
+
+        deadline = _compute_assignment_deadline(next_level, complaint.priority)
+        new_assignment = OfficerComplaintAssignment.objects.create(
+            complaint   = complaint,
+            officer     = next_officer if next_officer else locked.officer,
+            level       = next_level,
+            status      = OfficerComplaintAssignment.AssignmentStatus.ASSIGNED,
+            deadline_at = deadline,
+        )
+
         EscalationEvent.objects.create(
             complaint            = complaint,
-            from_level           = assignment.level,
-            to_level             = assignment.level,  # stays at same level
-            from_officer         = assignment.officer,
-            to_officer           = None,
+            from_level           = locked.level,
+            to_level             = next_level,
+            from_officer         = locked.officer,
+            to_officer           = next_officer,
             trigger              = trigger,
             reason               = reason,
-            deadline_exceeded_at = assignment.effective_deadline,
+            deadline_exceeded_at = locked.effective_deadline,
             performed_by         = performed_by,
             customer_message     = (
-                "Your complaint has reached the highest configured authority level "
-                "and is awaiting final administrative review."
+                f"Your complaint has been escalated to the {next_level.name} "
+                f"as the previous authority did not resolve it within the required time."
             ),
         )
-        return None
-
-    # Find a Level-1 (or any) officer at next_level
-    next_officer = (
-        PrototypeOfficer.objects
-        .filter(level=next_level, is_active=True)
-        .select_related("user")
-        .first()
-    )
-    # Skip officers with ineligible roles
-    if next_officer:
-        try:
-            _check_officer_user_role(next_officer)
-        except InvalidOfficerRoleError:
-            logger.warning(
-                "Officer '%s' at level %s has ineligible role — "
-                "falling back to previous officer for assignment.",
-                next_officer.designation, next_level.code,
-            )
-            next_officer = None
-
-    # Mark current assignment superseded
-    now = timezone.now()
-    assignment.status      = OfficerComplaintAssignment.AssignmentStatus.ESCALATED
-    assignment.resolved_at = now
-    assignment.save(update_fields=["status", "resolved_at", "updated_at"])
-
-    # Create new assignment at next level
-    deadline = now + timedelta(days=next_level.response_deadline_days)
-    new_assignment = OfficerComplaintAssignment.objects.create(
-        complaint   = complaint,
-        officer     = next_officer if next_officer else assignment.officer,  # fallback
-        level       = next_level,
-        status      = OfficerComplaintAssignment.AssignmentStatus.ASSIGNED,
-        deadline_at = deadline,
-    )
-
-    EscalationEvent.objects.create(
-        complaint            = complaint,
-        from_level           = assignment.level,
-        to_level             = next_level,
-        from_officer         = assignment.officer,
-        to_officer           = next_officer,
-        trigger              = trigger,
-        reason               = reason,
-        deadline_exceeded_at = assignment.effective_deadline,
-        performed_by         = performed_by,
-        customer_message     = (
-            f"Your complaint has been escalated to the {next_level.name} "
-            f"as the previous authority did not resolve it within the required time."
-        ),
-    )
 
     if next_officer:
         _fire_notification(
@@ -418,6 +485,7 @@ def process_overdue(dry_run: bool = False) -> dict:
         .exclude(complaint__status__in=[
             Complaint.Status.RESOLVED,
             Complaint.Status.CLOSED,
+            Complaint.Status.REJECTED,
         ])
         .select_related("officer__level", "complaint", "level")
     )

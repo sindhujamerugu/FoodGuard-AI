@@ -42,7 +42,9 @@ import { PriorityBadge } from '@/components/badges/PriorityBadge'
 import { AIAnalysisCard } from '@/components/ai/AIAnalysisCard'
 import { AIDisclaimer } from '@/components/ai/AIDisclaimer'
 import { ComplaintTimeline } from '@/components/complaints/ComplaintTimeline'
+import { RestaurantRatingSummary } from '@/components/restaurants/RestaurantRatingSummary'
 import { OfficerWorkflowSeam } from '@/components/complaints/OfficerWorkflowSeam'
+import { RestaurantResponsesSection } from '@/components/complaints/RestaurantResponsesSection'
 import { Reveal } from '@/components/motion/Reveal'
 import { ErrorState } from '@/components/states/ErrorState'
 import { Skeleton } from '@/components/states/LoadingSkeleton'
@@ -281,6 +283,7 @@ export default function ComplaintDetail() {
 
               {/* Left column */}
               <div className="space-y-5">
+                <RestaurantRatingSummary restaurantId={complaint.restaurant.id} />
 
                 {/* Description */}
                 <Reveal delay={40}>
@@ -370,6 +373,17 @@ export default function ComplaintDetail() {
                 {complaint.status !== 'SUBMITTED' && (
                   <Reveal delay={120}>
                     <OfficerWorkflowSeam complaint={complaint} />
+                  </Reveal>
+                )}
+
+                {/* Restaurant responses & corrective actions */}
+                {(complaint.responses?.length ?? 0) > 0 && (
+                  <Reveal delay={140}>
+                    <RestaurantResponsesSection
+                      complaintId={complaint.id}
+                      complaintStatus={complaint.status}
+                      responses={complaint.responses ?? []}
+                    />
                   </Reveal>
                 )}
 

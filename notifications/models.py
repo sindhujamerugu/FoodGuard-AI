@@ -33,6 +33,8 @@ class Notification(models.Model):
         FEEDBACK_SUBMITTED = "FEEDBACK_SUBMITTED", "Feedback Submitted"
         FEEDBACK_APPROVED  = "FEEDBACK_APPROVED",  "Feedback Approved"
         FEEDBACK_REJECTED  = "FEEDBACK_REJECTED",  "Feedback Reviewed"
+        # ── restaurant response events ─────────────────────────────
+        RESTAURANT_RESPONDED = "RESTAURANT_RESPONDED", "Restaurant Responded"
 
     recipient = models.ForeignKey(
         settings.AUTH_USER_MODEL,

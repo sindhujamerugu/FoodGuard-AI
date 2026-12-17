@@ -8,7 +8,7 @@ from food_reports.models import FoodReport
 from ai_analysis.models import AIAnalysis
 from ai_analysis.permissions import CanAccessAnalysis
 from ai_analysis.serializers import AIAnalysisSerializer
-from ai_analysis.services import AIAnalysisService, AnalysisError
+from ai_analysis.services import AIAnalysisService, AnalysisError, ModelNotAvailableError
 
 
 def _get_report_or_404(report_id: int):
@@ -22,11 +22,10 @@ def _get_report_or_404(report_id: int):
 @extend_schema_view(
     post=extend_schema(
         request=None,
-        responses={200: AIAnalysisSerializer, 400: dict, 403: dict, 404: dict},
+        responses={200: AIAnalysisSerializer, 400: dict, 403: dict, 404: dict, 503: dict},
         description=(
             "Runs (or re-runs) preliminary AI visual assessment for a report. "
-            "Falls back to a mock result when the real model artifact isn't "
-            "configured; see ai_analysis.services for the dispatch logic."
+            "Returns MODEL_NOT_AVAILABLE when trained model artifacts are not configured."
         ),
     ),
 )
@@ -61,9 +60,14 @@ class AnalyzeReportView(APIView):
         try:
             service = AIAnalysisService()
             analysis = service.analyze_food_report(report)
+        except ModelNotAvailableError as exc:
+            return Response(
+                {"code": exc.code, "detail": str(exc)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         except AnalysisError as exc:
             return Response(
-                {"detail": str(exc)},
+                {"code": exc.code, "detail": str(exc)},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 

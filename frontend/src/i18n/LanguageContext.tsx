@@ -9,6 +9,7 @@ import { ta } from './ta'
 import { kn } from './kn'
 import { mr } from './mr'
 import { ml } from './ml'
+import { siteCopy } from './siteCopy'
 
 /** All seven supported UI languages for FoodGuard AI:
  * English, Telugu, Hindi, Tamil, Kannada, Marathi, and Malayalam. */
@@ -16,13 +17,13 @@ export const SUPPORTED_UI_LANGUAGES = ['en', 'te', 'hi', 'ta', 'kn', 'mr', 'ml']
 export type UiLanguage = (typeof SUPPORTED_UI_LANGUAGES)[number]
 
 export const DICTIONARIES: Record<UiLanguage, Partial<Record<TranslationKey, string>>> = {
-  en,
-  te,
-  hi,
-  ta,
-  kn,
-  mr,
-  ml,
+  en: { ...en, ...siteCopy.en },
+  te: { ...te, ...siteCopy.te },
+  hi: { ...hi, ...siteCopy.hi },
+  ta: { ...ta, ...siteCopy.ta },
+  kn: { ...kn, ...siteCopy.kn },
+  mr: { ...mr, ...siteCopy.mr },
+  ml: { ...ml, ...siteCopy.ml },
 }
 
 const STORAGE_KEY = 'foodguard.language'
@@ -52,6 +53,10 @@ const LanguageContext = createContext<LanguageContextValue | null>(null)
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const { user, isAuthenticated } = useAuth()
   const [language, setLanguageState] = useState<UiLanguage>(() => readStoredLanguage() ?? 'en')
+
+  useEffect(() => {
+    document.documentElement.lang = language
+  }, [language])
 
   // First time on this device (no explicit local choice saved yet), adopt
   // the signed-in user's server-side preference if we have a translation

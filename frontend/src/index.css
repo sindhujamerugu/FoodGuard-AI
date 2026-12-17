@@ -87,6 +87,22 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+.app-surface {
+  background:
+    radial-gradient(ellipse at 2% 2%, rgba(255, 224, 206, 0.3), transparent 34rem),
+    radial-gradient(ellipse at 98% 20%, rgba(211, 235, 220, 0.34), transparent 38rem),
+    var(--color-neutral-25);
+}
+
+.page-enter {
+  animation: page-enter 240ms cubic-bezier(.16, 1, .3, 1) both;
+}
+
+@keyframes page-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 #root {
   min-height: 100svh;
 }
@@ -159,7 +175,8 @@ body {
   .animate-fade-in,
   .animate-reveal-up,
   .animate-reveal-fade,
-  .animate-float {
+  .animate-float,
+  .page-enter {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;

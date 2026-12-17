@@ -2,7 +2,7 @@
 
 **AI-powered food safety reporting and complaint management platform for the Indian market.**
 
-Customers photograph food quality issues at restaurants, receive a preliminary AI visual assessment, and escalate through a structured formal complaint workflow — all served in 6 Indian languages.
+Customers photograph food quality issues at restaurants, request a preliminary AI visual assessment when a validated model is configured, and escalate through a structured formal complaint workflow — all served in 7 Indian languages.
 
 > ⚠️ **AI Disclaimer:** All AI results are a *preliminary visual assessment only*. They do **not** constitute scientific food-safety certification, proof of contamination, evidence of any regulatory violation, or medical/health advice.
 
@@ -36,7 +36,7 @@ FoodGuard AI is a full-stack platform that enables:
 - **Restaurant owners** to view and respond to complaints against their establishment.
 - **Reviewers / Admins** to manage the full complaint lifecycle, escalate cases, and view aggregated analytics.
 
-The platform is designed for the Indian market with support for **English, Telugu, Hindi, Tamil, Kannada, and Marathi**.
+The platform is designed for the Indian market with support for **English, Telugu, Hindi, Tamil, Kannada, Marathi, and Malayalam**.
 
 ---
 
@@ -61,7 +61,8 @@ The platform is designed for the Indian market with support for **English, Telug
 | Framework | PyTorch 2.14.0 (CPU) |
 | Classes | `normal`, `spoilage_indicator`, `mold_like_growth` |
 | Confidence threshold | 0.70 (configurable via env) |
-| Fallback | `HUMAN_REVIEW` result when model absent or confidence low |
+| Availability | `MODEL_NOT_AVAILABLE` (HTTP 503) when validated artifacts or runtime dependencies are missing |
+| Low confidence | `HUMAN_REVIEW` result when a configured model's confidence is below threshold |
 
 ### Frontend
 | Layer | Technology |
@@ -74,7 +75,7 @@ The platform is designed for the Indian market with support for **English, Telug
 | Routing | React Router 7 |
 | HTTP | Axios |
 | Testing | Vitest 5 + React Testing Library |
-| i18n | 6 language dictionaries, 288 keys each |
+| i18n | 7 language dictionaries with matching key sets |
 
 ---
 
@@ -83,7 +84,7 @@ The platform is designed for the Indian market with support for **English, Telug
 ```
 ┌─────────────────────────────────────────────────────────┐
 │                      Frontend (React SPA)                │
-│   Vite · React 19 · TypeScript · Tailwind · 6 languages │
+│   Vite · React 19 · TypeScript · Tailwind · 7 languages │
 │                  Deployed on Vercel                      │
 └──────────────────────┬──────────────────────────────────┘
                        │ REST API (JWT)
@@ -104,7 +105,7 @@ The platform is designed for the Indian market with support for **English, Telug
 Every Django app with business logic uses a dedicated `services.py`. Views are thin wrappers that call services — they contain zero business logic. Key patterns:
 - **Server-side ownership derivation**: `customer`, `restaurant`, `original_language` are always derived from `request.user` — never accepted from client payload (prevents horizontal privilege escalation).
 - **Immutable fields**: `original_language` on Complaint/Escalation is set at creation and never overwritten.
-- **Mock fallback**: AI service automatically falls back to a mock result (`HUMAN_REVIEW`) when `model.pt` is absent — the entire API works without PyTorch installed.
+- **Honest model availability**: AI requests return `503 MODEL_NOT_AVAILABLE` if trained artifacts or inference dependencies are missing; no placeholder prediction is saved.
 
 ---
 
@@ -131,14 +132,13 @@ Every Django app with business logic uses a dedicated `services.py`. Views are t
 - UUID-based image filenames for unguessable URLs
 - Priority system: `LOW / MEDIUM / HIGH / CRITICAL`
 
-### ✅ AI Visual Assessment
-- MobileNetV3-Small trained on 3-class food quality dataset
+### ⚠️ AI Visual Assessment (requires configured validated model)
+- MobileNetV3-Small inference path supports the 3-class food-quality model when validated artifacts are configured
 - Thread-safe singleton model loader (double-checked locking)
 - Lazy PyTorch import — Django starts without torch installed
 - Confidence threshold (default 0.70) → forced `HUMAN_REVIEW` below it
 - Risk mapping: `normal → LOW`, `spoilage_indicator → HIGH`, `mold_like_growth → HIGH`
-- All errors caught internally — always returns a safe result to callers
-- Complete mock fallback when model artifacts absent
+- Real inference runs only with configured trained artifacts; missing artifacts produce `MODEL_NOT_AVAILABLE` (HTTP 503), while low-confidence and invalid-image paths request human review
 
 ### ✅ Formal Complaints
 - One complaint per food report (DB-enforced unique constraint)
@@ -149,14 +149,18 @@ Every Django app with business logic uses a dedicated `services.py`. Views are t
 
 ### ✅ Escalation System
 - 3-tier internal escalation (Level 1/2/3)
+- Priority-based SLA deadlines with scheduled automatic escalation/step-up and duplicate prevention
 - One active escalation per complaint at a time
 - REVIEWER/ADMIN only — not tied to any external regulatory body
 - Full lifecycle: `PENDING → IN_REVIEW → RESOLVED → CLOSED`
+- Reviewer/admin monitor at `/reviewer/escalations` with manual SLA check, reassignment, resolution notes, and audit history
 
 ### ✅ Feedback System
 - Customer satisfaction ratings (1–5 stars)
 - One feedback per complaint (DB-enforced unique)
 - Only on `RESOLVED` or `CLOSED` complaints
+- Reviewer/admin moderation at `/reviewer/feedback`; only approved feedback contributes to restaurant aggregates
+- Restaurant aggregate ratings displayed in customer and restaurant complaint details
 
 ### ✅ In-App Notifications
 - 7 event types: report submitted/status changed, AI analysis completed, complaint submitted/status changed, escalation created/updated
@@ -170,7 +174,7 @@ Every Django app with business logic uses a dedicated `services.py`. Views are t
 - Reports by status/priority, complaints by status/priority, AI results by risk/status, restaurants pending verification
 
 ### ✅ Translation Infrastructure
-- 6-language support: English, Telugu, Hindi, Tamil, Kannada, Marathi
+- 7-language support: English, Telugu, Hindi, Tamil, Kannada, Marathi, Malayalam
 - `TranslationService` facade with pluggable provider pattern
 - Current provider: `NullTranslationProvider` (returns `"unavailable"`) — seam ready for Google/Azure/LibreTranslate
 - User content always stored as-entered (never auto-overwritten)
@@ -181,7 +185,7 @@ Every Django app with business logic uses a dedicated `services.py`. Views are t
 - 60+ components organized by domain
 - AI analysis result cards with confidence bar and mandatory disclaimer
 - Image uploader with client-side preview
-- 6 complete language dictionaries (288 keys each), language preference persisted to localStorage and synced to backend profile
+- 7 language dictionaries with matching keys, language preference persisted to localStorage and synced to backend profile
 - Full pages: Customer dashboard, Reviewer dashboard, Restaurant management, Admin dashboard, Landing, Auth
 
 ### ✅ ML Training Pipeline
@@ -211,7 +215,7 @@ Every Django app with business logic uses a dedicated `services.py`. Views are t
 | `users` | Custom User model, JWT auth (register/login/logout/profile/token-refresh) |
 | `restaurants` | Restaurant CRUD, claim workflow, verification |
 | `food_reports` | Core report model, image validation, DRAFT→SUBMITTED state machine |
-| `ai_analysis` | MobileNetV3-Small inference, AIAnalysis model, mock fallback |
+| `ai_analysis` | MobileNetV3-Small inference, AIAnalysis model, explicit model-unavailable response |
 | `complaints` | Formal complaint workflow, role-based status lifecycle |
 | `escalation` | 3-tier internal escalation |
 | `feedback` | Customer satisfaction ratings on resolved complaints |
@@ -356,16 +360,16 @@ Artifacts written to `--output-dir`:
 - `train_config.json` — all hyperparameters + metadata
 
 ### Current Status
-> ⚠️ A **synthetic development model** exists (trained on geometric shapes) to verify the pipeline end-to-end. It does **not** classify real food images accurately. Real model training is blocked on completing the food quality dataset — see `docs/datasets/ACQUISITION_PLAN.md`.
+> ⚠️ Synthetic geometric-shape data is only for pipeline tests and is not deployed as a food-quality model. No validated real-food model artifacts are committed. Until validated artifacts are supplied through `FOOD_QUALITY_MODEL_DIR`, inference returns `MODEL_NOT_AVAILABLE` (HTTP 503) rather than fabricating a result.
 
-The Render deploy blueprint auto-regenerates this synthetic model on every deploy so `model.pt` always exists and the service stays in real (not mock) mode.
+The Render blueprint does not generate or deploy a synthetic model. See `docs/datasets/ACQUISITION_PLAN.md` for the real-data blocker.
 
 ### Inference Engine
 The inference engine (`ai_analysis/inference.py`) is a **thread-safe singleton**:
 1. Loads artifacts once via double-checked locking
 2. Lazily imports PyTorch (Django starts without it)
 3. Runs eval-mode forward pass → softmax → confidence check
-4. Returns structured result dict — **never raises** (all exceptions → HUMAN_REVIEW fallback)
+4. Returns a structured result only after successful inference; invalid image input and low confidence request human review, while missing/corrupt model artifacts or runtime failures are surfaced as errors instead of success-shaped predictions
 
 ---
 
@@ -379,8 +383,8 @@ React 19 SPA deployed to Vercel. Connect to backend via `VITE_API_URL` env var.
 | Public | Landing, Login, Register |
 | All authenticated | Profile |
 | CUSTOMER | Dashboard, My Reports, Submit Report, Report Detail, My Complaints, File Complaint |
-| RESTAURANT_USER | Restaurant Dashboard, Create/Edit Restaurant |
-| REVIEWER | Reviewer Dashboard, All Reports, All Complaints, Escalations |
+| RESTAURANT_USER | Restaurant Dashboard, Create/Edit Restaurant, Verified-Restaurant Complaints and Responses |
+| REVIEWER | Reviewer Dashboard, All Reports, All Complaints, SLA Escalation Monitor, Feedback Moderation |
 | ADMIN | Admin Dashboard, full access |
 
 ### Key Components
@@ -391,8 +395,8 @@ React 19 SPA deployed to Vercel. Connect to backend via `VITE_API_URL` env var.
 - `AppShell / Sidebar / Topbar` — main layout scaffold
 
 ### i18n
-6 complete language dictionaries with 288 keys each:
-- English (`en`), Telugu (`te`), Hindi (`hi`), Tamil (`ta`), Kannada (`kn`), Marathi (`mr`)
+7 language dictionaries with matching key sets:
+- English (`en`), Telugu (`te`), Hindi (`hi`), Tamil (`ta`), Kannada (`kn`), Marathi (`mr`), Malayalam (`ml`)
 
 Language preference is persisted to `localStorage` and synced to the user's backend profile on change.
 
@@ -485,11 +489,12 @@ python manage.py runserver 8000
 API available at `http://127.0.0.1:8000/api/v1/`  
 Swagger UI at `http://127.0.0.1:8000/api/docs/`
 
-### 6. (Optional) Install PyTorch for Real Inference
+### 6. (Optional) Install the AI Runtime
 ```bash
 pip install torch==2.14.0 torchvision==0.29.0 --index-url https://download.pytorch.org/whl/cpu
 
-# Train a synthetic model to verify the pipeline
+# Optional pipeline-only check; this synthetic model is not suitable for food assessment.
+# Do not place these artifacts in a production inference directory.
 python -m src.data.synthetic.generate_dataset
 python -m src.ml.train \
   --manifest data/synthetic/food_quality/manifest.jsonl \
@@ -559,7 +564,7 @@ Deploy with the included `render.yaml` Blueprint:
 The blueprint automatically:
 - Creates a managed PostgreSQL instance
 - Installs PyTorch (CPU) from `requirements-render.txt`
-- Trains a synthetic development model
+- Does not generate a model from synthetic data; AI inference stays unavailable until validated artifacts are supplied
 - Runs `collectstatic`, `migrate`, `bootstrap_admin`
 - Starts gunicorn with 3 workers
 
@@ -666,7 +671,7 @@ FoodGuard-AI/
 │   │   ├── components/       #   60+ components (ai, auth, complaints, layout, reports, ui...)
 │   │   ├── context/          #   AuthContext, LanguageContext
 │   │   ├── hooks/            #   Domain-specific data hooks
-│   │   ├── i18n/             #   6 language dictionaries (288 keys × 6 languages)
+│   │   ├── i18n/             #   7 language dictionaries with matching keys
 │   │   ├── pages/            #   Pages by role (customer, reviewer, restaurant, admin, public)
 │   │   ├── lib/              #   HTTP client, Zod schemas, formatters
 │   │   └── types/            #   TypeScript type definitions
@@ -692,13 +697,13 @@ FoodGuard-AI/
 
 | Area | Status |
 |---|---|
-| **Real food model** | ❌ Synthetic model only — real food dataset collection in progress |
+| **Real food model** | ⚠️ No validated model artifacts committed; AI endpoint returns `MODEL_NOT_AVAILABLE` until supplied |
 | **Production media** | ⚠️ Django serves `/media/` directly — no CDN/object storage yet (ephemeral on Render) |
 | **Real-time notifications** | ⚠️ Polling only — no WebSocket or SSE |
 | **Translation** | ⚠️ `NullProvider` only — no live translation; user content returned as-entered |
 | **Confidence calibration** | ⚠️ Raw softmax scores (uncalibrated) |
 | **E2E tests** | ❌ No end-to-end tests |
-| **Partial i18n** | ⚠️ Auth/nav translated; many form body strings English-only |
+| **Partial i18n** | ⚠️ Seven dictionaries have matching keys; some existing pages still contain hard-coded English text |
 
 ### 🗺️ Roadmap
 
@@ -708,7 +713,7 @@ FoodGuard-AI/
 4. **WebSocket notifications** — Django Channels for real-time notification delivery
 5. **Confidence calibration** — temperature scaling post-training
 6. **E2E tests** — Playwright test suite for critical user flows
-7. **Complete i18n** — translate remaining form strings in all 6 languages
+7. **Complete i18n** — replace remaining hard-coded English strings across legacy screens in all 7 languages
 8. **Nginx / CDN** — replace Django media serving with nginx reverse proxy
 
 ---

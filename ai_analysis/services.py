@@ -14,9 +14,9 @@ calls update the existing row rather than inserting duplicates.
 
 Current backend
 ---------------
-RealAIAnalysisService — MobileNetV3-Small trained on the 3-class
-FoodGuard Quality Dataset (normal / spoilage_indicator / mold_like_growth).
-Model weights are loaded once and cached for the process lifetime.
+MobileNetV3-Small inference uses trained artifacts from FOOD_QUALITY_MODEL_DIR.
+When those artifacts or inference dependencies are unavailable, analysis is
+explicitly rejected with MODEL_NOT_AVAILABLE; no placeholder result is saved.
 
 Terminology
 -----------
@@ -47,6 +47,19 @@ logger = logging.getLogger("foodguard")
 class AnalysisError(Exception):
     """Raised when an analysis cannot proceed."""
 
+    code = "ANALYSIS_FAILED"
+
+
+class ModelNotAvailableError(AnalysisError):
+    """Raised when no usable trained inference model is configured."""
+
+    code = "MODEL_NOT_AVAILABLE"
+
+    def __init__(self):
+        super().__init__(
+            "A trained food-quality model is not available on this server. "
+            "AI analysis cannot be completed; the report remains available for human review."
+        )
 
 # ---------------------------------------------------------------------------
 # Model-artifact paths (used to detect whether real model exists)
@@ -56,25 +69,7 @@ class AnalysisError(Exception):
 _MODEL_DIR = Path(settings.FOOD_QUALITY_MODEL_DIR)
 _MODEL_PT     = _MODEL_DIR / "model.pt"
 _LABEL_MAP    = _MODEL_DIR / "label_map.json"
-
-
-# ---------------------------------------------------------------------------
-# Mock result — kept for fallback / testing without model artifacts
-# ---------------------------------------------------------------------------
-
-_MOCK_RESULT = {
-    "food":         "unknown",
-    "risk":         AIAnalysis.Risk.HUMAN_REVIEW,
-    "confidence":   0.0,
-    "concerns":     ["uncertain"],
-    "message": (
-        "AI analysis is currently running in mock mode. "
-        "A real visual model will be integrated in a future release. "
-        "This result is NOT a scientific food-safety determination."
-    ),
-    "model_name":    "mock-foodguard-ai",
-    "model_version": "0.1.0",
-}
+_TRAIN_CFG    = _MODEL_DIR / "train_config.json"
 
 
 # ---------------------------------------------------------------------------
@@ -85,13 +80,14 @@ class AIAnalysisService:
     """
     Public interface for food-report AI analysis.
 
-    Automatically delegates to RealAIAnalysisService when model.pt exists,
-    falling back to the mock implementation when it does not.  This keeps
-    the API layer, serializers, and tests unchanged.
+    Uses the configured trained model. Missing artifacts or runtime
+    dependencies are reported as MODEL_NOT_AVAILABLE, never as a prediction.
     """
 
     def analyze_food_report(self, food_report: FoodReport) -> AIAnalysis:
         self._validate(food_report)
+        if not self._has_model_artifacts():
+            raise ModelNotAvailableError()
 
         analysis, _ = AIAnalysis.objects.update_or_create(
             food_report=food_report,
@@ -118,6 +114,11 @@ class AIAnalysisService:
                 message=f"AI analysis is ready for your report \"{food_report.title}\".",
                 related_report=food_report,
             )
+        except ModelNotAvailableError as exc:
+            analysis.status = AIAnalysis.Status.FAILED
+            analysis.message = str(exc)
+            analysis.save(update_fields=["status", "message", "updated_at"])
+            raise
         except Exception as exc:
             # Log full detail server-side only — never expose internal
             # exception text, file paths, or stack traces to the API client
@@ -145,12 +146,23 @@ class AIAnalysisService:
 
     def _run_analysis(self, food_report: FoodReport) -> dict:
         """
-        Dispatch to real model if available, otherwise use mock.
+        Dispatch to the configured real model or report it unavailable.
         Subclasses may override this method.
         """
-        if _MODEL_PT.exists() and _LABEL_MAP.exists():
+        if not self._has_model_artifacts():
+            raise ModelNotAvailableError()
+        try:
             return _run_real_analysis(food_report)
-        return _MOCK_RESULT.copy()
+        except (ImportError, ModuleNotFoundError) as exc:
+            raise ModelNotAvailableError() from exc
+
+    @staticmethod
+    def _has_model_artifacts() -> bool:
+        return (
+            _MODEL_PT.is_file()
+            and _LABEL_MAP.is_file()
+            and _TRAIN_CFG.is_file()
+        )
 
 
 # ---------------------------------------------------------------------------

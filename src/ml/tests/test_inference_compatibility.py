@@ -10,11 +10,8 @@ to the real `models/food_quality/` directory; a throwaway temp directory
 is used and pointed to via the FOOD_QUALITY_MODEL_DIR environment variable,
 exactly the override mechanism config/settings.py already documents.
 
-IMPORTANT: run this file on its own, in its own process — it calls
-django.setup() and sets FOOD_QUALITY_MODEL_DIR as a module-level side
-effect (mirroring the same pattern ai_analysis/test_inference.py already
-uses for DJANGO_SETTINGS_MODULE), which would conflict with other test
-modules run in the same process:
+This test module patches the inference artifact paths around each test so
+it remains isolated when Django discovers it alongside other modules:
 
     python -m src.ml.tests.test_inference_compatibility
 """
@@ -26,18 +23,17 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 _ROOT = Path(__file__).resolve().parents[3]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-# A throwaway directory, never models/food_quality/. Created and populated
-# with a real (untrained) artifact BEFORE Django settings are loaded, so
-# ai_analysis/inference.py's module-level _MODEL_DIR picks it up correctly.
+# A throwaway directory, never models/food_quality/. The untrained artifact
+# is used only to verify serialization and inference-format compatibility.
 _TEMP_MODEL_DIR = Path(tempfile.mkdtemp(prefix="foodguard_inference_compat_"))
 atexit.register(lambda: shutil.rmtree(_TEMP_MODEL_DIR, ignore_errors=True))
 
-os.environ["FOOD_QUALITY_MODEL_DIR"] = str(_TEMP_MODEL_DIR)
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 
 from src.ml import artifacts  # noqa: E402
@@ -63,6 +59,32 @@ def _make_test_image(path: Path) -> None:
 
 
 class TestInferenceCompatibility(unittest.TestCase):
+    def setUp(self):
+        self._previous_model_state = (
+            inf_module._model,
+            inf_module._label_map,
+            inf_module._train_config,
+        )
+        self._artifact_path_patches = [
+            patch.object(inf_module, "_MODEL_PT", _TEMP_MODEL_DIR / "model.pt"),
+            patch.object(inf_module, "_LABEL_MAP", _TEMP_MODEL_DIR / "label_map.json"),
+            patch.object(inf_module, "_TRAIN_CFG", _TEMP_MODEL_DIR / "train_config.json"),
+        ]
+        for path_patch in self._artifact_path_patches:
+            path_patch.start()
+        inf_module._model = None
+        inf_module._label_map = None
+        inf_module._train_config = None
+
+    def tearDown(self):
+        (
+            inf_module._model,
+            inf_module._label_map,
+            inf_module._train_config,
+        ) = self._previous_model_state
+        for path_patch in reversed(self._artifact_path_patches):
+            path_patch.stop()
+
     def test_load_artifacts_succeeds_against_pipeline_output(self):
         try:
             inf_module._load_artifacts()

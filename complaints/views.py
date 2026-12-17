@@ -8,16 +8,28 @@ from rest_framework.views import APIView
 from django.db.models import Q
 from users.models import User
 from complaints.models import Complaint, ReviewerActivity
-from complaints.permissions import CanReviewComplaint, ComplaintListCreatePermission, IsComplaintOwner
+from complaints.permissions import (
+    CanRespondToComplaint,
+    CanReviewComplaint,
+    ComplaintListCreatePermission,
+    IsComplaintOwner,
+)
 from complaints.serializers import (
     ComplaintCreateSerializer,
     ComplaintInvestigationSerializer,
     ComplaintInvestigationUpdateSerializer,
     ComplaintReadSerializer,
+    ComplaintResponseCreateSerializer,
+    ComplaintResponseSerializer,
     ComplaintUpdateSerializer,
+    RestaurantComplaintReadSerializer,
     ReviewerActivityReadSerializer,
 )
-from complaints.services import ComplaintError, ComplaintInvestigationService
+from complaints.services import (
+    ComplaintError,
+    ComplaintInvestigationService,
+    ComplaintResponseService,
+)
 
 _REVIEWER_ADMIN = {User.Role.REVIEWER, User.Role.ADMIN}
 
@@ -47,14 +59,22 @@ class ComplaintListCreateView(APIView):
         if role in _REVIEWER_ADMIN:
             qs = Complaint.objects.select_related(
                 "customer", "restaurant", "food_report"
-            ).all()
+            ).prefetch_related("responses__responder").all()
+            serializer = ComplaintReadSerializer(qs, many=True)
+        elif role == User.Role.RESTAURANT_USER:
+            qs = Complaint.objects.select_related(
+                "restaurant", "food_report"
+            ).prefetch_related("responses__responder").filter(
+                restaurant__owner=request.user,
+                restaurant__is_verified=True,
+            )
+            serializer = RestaurantComplaintReadSerializer(qs, many=True)
         else:
-            # CUSTOMER sees only their own; RESTAURANT_USER sees nothing here
             qs = Complaint.objects.select_related(
                 "customer", "restaurant", "food_report"
-            ).filter(customer=request.user)
+            ).prefetch_related("responses__responder").filter(customer=request.user)
+            serializer = ComplaintReadSerializer(qs, many=True)
 
-        serializer = ComplaintReadSerializer(qs, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def post(self, request: Request) -> Response:
@@ -277,7 +297,7 @@ class ComplaintDetailView(APIView):
         try:
             return Complaint.objects.select_related(
                 "customer", "restaurant", "food_report"
-            ).get(pk=pk)
+            ).prefetch_related("responses__responder").get(pk=pk)
         except Complaint.DoesNotExist:
             return None
 
@@ -289,6 +309,11 @@ class ComplaintDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
         self.check_object_permissions(request, complaint)
+        if request.user.role == User.Role.RESTAURANT_USER:
+            return Response(
+                RestaurantComplaintReadSerializer(complaint).data,
+                status=status.HTTP_200_OK,
+            )
         return Response(
             ComplaintReadSerializer(complaint).data, status=status.HTTP_200_OK
         )
@@ -348,3 +373,58 @@ class ComplaintDetailView(APIView):
         return Response(
             ComplaintReadSerializer(updated).data, status=status.HTTP_200_OK
         )
+
+
+@extend_schema_view(
+    get=extend_schema(responses={200: ComplaintResponseSerializer(many=True)}),
+    post=extend_schema(
+        request=ComplaintResponseCreateSerializer,
+        responses={201: ComplaintResponseSerializer, 400: dict, 403: dict},
+    ),
+)
+class ComplaintResponseListCreateView(APIView):
+    """
+    GET  /api/v1/complaints/<id>/responses/ — view complaint response history
+    POST /api/v1/complaints/<id>/responses/ — submit restaurant response & corrective action (verified owner only)
+    """
+
+    permission_classes = [CanRespondToComplaint]
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+
+    def _get_complaint(self, pk: int):
+        try:
+            return Complaint.objects.select_related(
+                "customer", "restaurant", "restaurant__owner"
+            ).get(pk=pk)
+        except Complaint.DoesNotExist:
+            return None
+
+    def get(self, request: Request, pk: int) -> Response:
+        complaint = self._get_complaint(pk)
+        if complaint is None:
+            return Response({"detail": "Complaint not found."}, status=status.HTTP_404_NOT_FOUND)
+        self.check_object_permissions(request, complaint)
+        qs = complaint.responses.select_related("responder").all()
+        return Response(ComplaintResponseSerializer(qs, many=True).data, status=status.HTTP_200_OK)
+
+    def post(self, request: Request, pk: int) -> Response:
+        complaint = self._get_complaint(pk)
+        if complaint is None:
+            return Response({"detail": "Complaint not found."}, status=status.HTTP_404_NOT_FOUND)
+        self.check_object_permissions(request, complaint)
+
+        serializer = ComplaintResponseCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            resp_obj = ComplaintResponseService().create_response(
+                complaint=complaint,
+                requesting_user=request.user,
+                response_text=serializer.validated_data["response_text"],
+                corrective_action=serializer.validated_data.get("corrective_action", ""),
+            )
+        except ComplaintError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(ComplaintResponseSerializer(resp_obj).data, status=status.HTTP_201_CREATED)

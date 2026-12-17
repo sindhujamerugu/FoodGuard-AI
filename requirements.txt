@@ -28,8 +28,9 @@ Pillow==11.3.0
 drf-spectacular==0.28.0
 
 # ------------------------------------------------------------------
-# AI model inference — NOT required for this backend to run today.
-# ai_analysis falls back to a mock result when models/food_quality/model.pt
-# is absent. Install these ONLY once a real trained model is provided:
+# AI model inference — optional unless real model artifacts are deployed.
+# Missing model artifacts or runtime dependencies return MODEL_NOT_AVAILABLE;
+# the backend does not generate placeholder or mock predictions.
+# Install these when deploying a validated model bundle:
 #   pip install torch==2.14.0 torchvision==0.29.0 --index-url https://download.pytorch.org/whl/cpu
 # ------------------------------------------------------------------

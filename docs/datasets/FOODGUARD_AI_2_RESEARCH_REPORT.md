@@ -11,7 +11,7 @@
 
 ## 1. Executive Summary
 
-FoodGuard AI has established a stable, audited, production-grade visual assessment baseline powering an end-to-end multi-role web platform (Django REST backend, PostgreSQL, React + TypeScript frontend, JWT authentication, 6-language UI). The current AI inference engine utilizes a PyTorch MobileNetV3-Small architecture operating on three visual classes: `normal`, `spoilage_indicator`, and `mold_like_growth`. In strict compliance with regulatory and ethical standards, this system is presented to users strictly as a **"Preliminary Visual Assessment Only"** and explicitly disclaims scientific food-safety certification, microbiological testing, or definitive proof of food safety.
+FoodGuard AI has a multi-role web platform (Django REST backend, PostgreSQL, React + TypeScript frontend, JWT authentication, seven configured UI languages). The repository contains a MobileNetV3-Small inference implementation for three intended visual labels, but **does not currently contain a validated real-food model or its trained artifacts**. The API returns `503 MODEL_NOT_AVAILABLE` until those artifacts and their runtime dependencies are provided; synthetic pipeline fixtures are not returned as food assessments. Any enabled assessment must be presented strictly as a **"Preliminary Visual Assessment Only"**, not as scientific food-safety certification, microbiological testing, or definitive proof of food safety.
 
 This Phase 1 Feasibility Study investigates whether FoodGuard AI can responsibly, legally, and scientifically expand beyond its current three visual classes to accommodate up to ten proposed candidate categories:
 1. Normal / Fresh
@@ -42,27 +42,27 @@ Rather than attempting a fragile, ungrounded 10-class model that would fail in p
 
 ## 2. Current FoodGuard AI Baseline
 
-The FoodGuard AI platform features a fully audited, production-ready AI pipeline integrated into its Django REST Framework API and React + TypeScript client applications. 
+The platform includes an AI inference integration path in its Django REST Framework API and React + TypeScript client. It is not currently a production-ready food classifier: validated food-trained weights, deployment artifacts, and real-world evaluation results have not been verified in this workspace.
 
 ### Model Architecture and Parameters
 - **Deep Learning Framework:** PyTorch (TorchVision backend)
 - **Model Backbone:** MobileNetV3-Small (minimal footprint, low inference latency, optimized for CPU server execution and edge deployment)
 - **Classifier Head:** Dropout ($p=0.2$) followed by a Linear projection layer ($1024 \rightarrow 3$ classes)
 - **Input Preprocessing:** Canonical ImageNet normalization ($\mu = [0.485, 0.456, 0.406]$, $\sigma = [0.229, 0.224, 0.225]$), dynamically configured input resolution (default $128 \times 128$ for lightweight inference, extendable to $224 \times 224$)
-- **Weights State:** ImageNet-1K pretrained weights fine-tuned on the canonical food quality manifest
+- **Weights State:** No validated food-quality weights are present in this workspace. The training code can produce pipeline-test artifacts from synthetic fixtures, which must not be used to assess food.
 
 ### Baseline Trained Classes
-The current model operates on three mutually exclusive visual classes:
+The inference implementation is configured for three intended visual labels; this does not establish that a trained model is available:
 1. `normal`: Food item exhibiting typical, expected visual appearance for its category with no visible growth, abnormal discoloration, or structural deterioration.
 2. `spoilage_indicator`: Visible signs consistent with chemical/physical food deterioration (discoloration, wilting, liquefaction, sliming, tissue collapse) without distinct fungal fruiting bodies.
 3. `mold_like_growth`: Visible growth exhibiting characteristic fungal structures (fuzzy, filamentous, powdery colonies, concentric rings, colored spore mats).
 
 ### System Integration and Risk Mapping
-Inference is executed by `RealAIAnalysisService` located in `ai_analysis/services.py`, interacting directly with `ai_analysis/inference.py`:
+When validated artifacts are supplied, `AIAnalysisService` dispatches to `ai_analysis/inference.py`:
 - `normal` maps to Risk Level: `LOW`
 - `spoilage_indicator` maps to Risk Level: `HIGH`
 - `mold_like_growth` maps to Risk Level: `HIGH`
-- Predictions with confidence $< \text{AI\_CONFIDENCE\_THRESHOLD}$ (default $0.70$) automatically trigger abstention, routing the report to Risk Level: `HUMAN_REVIEW`.
+- Predictions with confidence $< \text{AI\_CONFIDENCE\_THRESHOLD}$ (default $0.70$) trigger abstention and `HUMAN_REVIEW`. Missing artifacts instead produce `MODEL_NOT_AVAILABLE`.
 
 ### Regulatory and Ethical Positioning
 All AI outputs are explicitly framed across the user interface and API as:
@@ -74,20 +74,18 @@ The application explicitly disclaims:
 - Definitive proof that food is safe or unsafe
 - Official compliance determinations for municipal or FSSAI regulatory enforcement
 
-The current model is verified, functionally complete, and represents the **STABLE BASELINE**.
+No trained model is currently verified as a stable baseline.
 
 ---
 
 ## 3. Current Dataset Summary
 
-The baseline model artifacts and training pipeline (`src/ml/`) operate on a rigorously governed manifest schema (`data/manifests/food_quality/manifest.jsonl`).
+The training pipeline (`src/ml/`) supports a manifest schema, but a verified real-food dataset manifest and trained artifacts are not available in the current workspace. Synthetic image generation exists for pipeline tests only.
 
 ### Dataset Metrics
-- **Total Processed Dataset Size:** 16,117 images
-- **Training Split:** 11,281 images ($70.0\%$)
-- **Validation Split:** 2,418 images ($15.0\%$)
-- **Test Split:** 2,418 images ($15.0\%$)
-- **Artifacts on Disk:** `models/food_quality/model.pt`, `label_map.json`, `train_config.json`
+- **Verified real-food dataset size:** Not established from the current workspace.
+- **Training/validation/test splits:** Not established for a validated food-quality model.
+- **Artifacts on disk:** No validated `model.pt`, `label_map.json`, or `train_config.json` bundle is available.
 
 ### Pipeline and Governance Characteristics
 - **Splitting Strategy:** Grouped, stratified, seeded split keyed on `item_id`. Photos of the same food item across different angles, sessions, or timestamps are strictly isolated within the same split to eliminate data leakage.

@@ -33,6 +33,11 @@ export interface FeedbackCreatePayload {
   comments?: string
 }
 
+export interface FeedbackModerationPayload {
+  moderation_status: Extract<ModerationStatus, 'APPROVED' | 'REJECTED'>
+  moderation_note?: string
+}
+
 export interface RestaurantRating {
   restaurant_id: number
   restaurant_name: string

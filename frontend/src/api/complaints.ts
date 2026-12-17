@@ -5,6 +5,8 @@ import type {
   ComplaintInvestigation,
   ComplaintInvestigationFormPayload,
   ComplaintInvestigationHistoryEntry,
+  ComplaintResponseCreatePayload,
+  ComplaintResponseItem,
   ComplaintUpdatePayload,
 } from '@/types/complaint'
 
@@ -18,6 +20,14 @@ export const complaintsApi = {
 
   update: (id: number, payload: ComplaintUpdatePayload) =>
     http.patch<Complaint>(`/complaints/${id}/`, payload).then((r) => r.data),
+
+  responses: {
+    list: (id: number) =>
+      http.get<ComplaintResponseItem[]>(`/complaints/${id}/responses/`).then((r) => r.data),
+
+    create: (id: number, payload: ComplaintResponseCreatePayload) =>
+      http.post<ComplaintResponseItem>(`/complaints/${id}/responses/`, payload).then((r) => r.data),
+  },
 
   investigation: {
     get: (id: number) =>

@@ -14,49 +14,52 @@ import { LinkButton } from '@/components/ui/LinkButton'
 import { Reveal } from '@/components/motion/Reveal'
 import { FeatureCard } from '@/components/marketing/FeatureCard'
 import { useParallax } from '@/hooks/useParallax'
+import { LanguageSelector } from '@/components/layout/LanguageSelector'
+import { useTranslation } from '@/i18n/LanguageContext'
 
 const FEATURES = [
   {
     icon: Camera,
-    title: 'Report with evidence',
-    description: 'File a food safety report in minutes with photo evidence of the concern.',
+    titleKey: 'landing.feature.reportTitle',
+    descriptionKey: 'landing.feature.reportDescription',
   },
   {
     icon: Sparkles,
-    title: 'Preliminary AI assessment',
-    description: 'Get an instant, transparent preliminary visual read while your report awaits human review.',
+    titleKey: 'landing.feature.aiTitle',
+    descriptionKey: 'landing.feature.aiDescription',
   },
   {
     icon: ClipboardCheck,
-    title: 'Track every step',
-    description: 'Follow your report and complaint from submission through resolution.',
+    titleKey: 'landing.feature.trackTitle',
+    descriptionKey: 'landing.feature.trackDescription',
   },
-]
+] as const
 
 const JOURNEY = [
   {
     icon: Store,
-    title: 'Explore restaurants',
-    description: 'Browse the restaurants in your community that are part of the FoodGuard network.',
+    titleKey: 'landing.journey.restaurantsTitle',
+    descriptionKey: 'landing.journey.restaurantsDescription',
   },
   {
     icon: FileSearch,
-    title: 'Inspect food reports',
-    description: 'See how concerns are documented — photos, descriptions, and current status.',
+    titleKey: 'landing.journey.reportsTitle',
+    descriptionKey: 'landing.journey.reportsDescription',
   },
   {
     icon: Sparkles,
-    title: 'Understand AI insights',
-    description: 'Every report gets a preliminary visual read to flag possible concerns for human review.',
+    titleKey: 'landing.journey.insightsTitle',
+    descriptionKey: 'landing.journey.insightsDescription',
   },
   {
     icon: MessageSquareWarning,
-    title: 'Raise a complaint',
-    description: 'Turn a submitted report into a formal complaint that reviewers track to resolution.',
+    titleKey: 'landing.journey.complaintsTitle',
+    descriptionKey: 'landing.journey.complaintsDescription',
   },
-]
+] as const
 
 export default function Landing() {
+  const t = useTranslation()
   const blobLayer = useParallax<HTMLDivElement>(0.15)
   const contentLayer = useParallax<HTMLDivElement>(-0.05)
 
@@ -68,8 +71,9 @@ export default function Landing() {
           <span className="text-lg font-semibold text-neutral-900">FoodGuard AI</span>
         </div>
         <div className="flex items-center gap-3">
-          <LinkButton to="/login" variant="ghost">Sign in</LinkButton>
-          <LinkButton to="/register">Get started</LinkButton>
+          <LanguageSelector variant="outline" />
+          <LinkButton to="/login" variant="ghost">{t('auth.login.submit')}</LinkButton>
+          <LinkButton to="/register">{t('auth.register.submit')}</LinkButton>
         </div>
       </header>
 
@@ -116,27 +120,24 @@ export default function Landing() {
             <Reveal variant="fade">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-medium text-white backdrop-blur">
                 <Sparkles className="size-3.5" aria-hidden="true" />
-                Civic food-safety reporting
+                {t('landing.badge')}
               </span>
             </Reveal>
             <Reveal delay={80}>
               <h1 className="mt-6 text-4xl font-semibold tracking-tight text-white sm:text-6xl">
-                Explore Food.
-                <br />
-                Understand What You Eat.
+                {t('landing.headline')}
               </h1>
             </Reveal>
             <Reveal delay={160}>
               <p className="mx-auto mt-5 max-w-2xl text-lg text-white/70">
-                Discover restaurants, inspect food reports, and see a preliminary AI read on every
-                concern — so you can report issues with evidence and eat with confidence.
+                {t('landing.description')}
               </p>
             </Reveal>
             <Reveal delay={240}>
               <div className="mt-8 flex items-center justify-center gap-3">
-                <LinkButton to="/register" size="lg">Create a report</LinkButton>
+                <LinkButton to="/register" size="lg">{t('dashboard.customer.newReport')}</LinkButton>
                 <LinkButton to="/login" size="lg" variant="outline">
-                  Sign in
+                  {t('auth.login.submit')}
                 </LinkButton>
               </div>
             </Reveal>
@@ -149,17 +150,21 @@ export default function Landing() {
         <section className="mx-auto max-w-6xl px-6 py-24">
           <Reveal variant="fade" className="text-center">
             <span className="text-xs font-semibold uppercase tracking-widest text-primary-600">
-              Explore with FoodGuard
+              {t('landing.journeyEyebrow')}
             </span>
             <h2 className="mx-auto mt-3 max-w-xl text-2xl font-semibold tracking-tight text-neutral-900 sm:text-3xl">
-              From discovery to accountability
+              {t('landing.journeyHeading')}
             </h2>
           </Reveal>
 
           <div className="mt-12 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
             {JOURNEY.map((step, i) => (
-              <Reveal key={step.title} delay={i * 90}>
-                <FeatureCard icon={step.icon} title={step.title} description={step.description} />
+              <Reveal key={step.titleKey} delay={i * 90}>
+                <FeatureCard
+                  icon={step.icon}
+                  title={t(step.titleKey)}
+                  description={t(step.descriptionKey)}
+                />
               </Reveal>
             ))}
           </div>
@@ -171,8 +176,12 @@ export default function Landing() {
         <section className="mx-auto max-w-5xl px-6 pb-24">
           <div className="grid gap-6 sm:grid-cols-3">
             {FEATURES.map((feature, i) => (
-              <Reveal key={feature.title} delay={i * 90}>
-                <FeatureCard icon={feature.icon} title={feature.title} description={feature.description} />
+              <Reveal key={feature.titleKey} delay={i * 90}>
+                <FeatureCard
+                  icon={feature.icon}
+                  title={t(feature.titleKey)}
+                  description={t(feature.descriptionKey)}
+                />
               </Reveal>
             ))}
           </div>
@@ -190,14 +199,14 @@ export default function Landing() {
                 style={{ animationDelay: '2s' }}
               />
               <h2 className="relative text-2xl font-semibold text-white sm:text-3xl">
-                Ready to eat with confidence?
+                {t('landing.ctaTitle')}
               </h2>
               <p className="relative mx-auto mt-3 max-w-md text-white/70">
-                Create your account and file your first report in minutes.
+                {t('landing.ctaDescription')}
               </p>
               <div className="relative mt-7 flex items-center justify-center gap-3">
                 <LinkButton to="/register" size="lg">
-                  Get started
+                  {t('auth.register.submit')}
                   <ArrowRight className="size-4" aria-hidden="true" />
                 </LinkButton>
               </div>
@@ -207,7 +216,7 @@ export default function Landing() {
       </main>
 
       <footer className="border-t border-neutral-100 py-8 text-center text-sm text-neutral-400">
-        FoodGuard AI — preliminary AI assessments are not a food-safety certification.
+        FoodGuard AI — {t('landing.footerDisclaimer')}
       </footer>
     </div>
   )

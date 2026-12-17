@@ -122,13 +122,15 @@ class AIAnalysis(models.Model):
     # Model metadata — allows tracking which version produced the result.
     model_name = models.CharField(
         max_length=100,
-        default="mock-foodguard-ai",
+        blank=True,
+        default="",
         verbose_name="model name",
     )
 
     model_version = models.CharField(
         max_length=50,
-        default="0.1.0",
+        blank=True,
+        default="",
         verbose_name="model version",
     )
 

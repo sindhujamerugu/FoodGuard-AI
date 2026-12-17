@@ -32,16 +32,40 @@ export type ComplaintStatus = 'SUBMITTED' | 'UNDER_REVIEW' | 'RESOLVED' | 'CLOSE
 
 export type ComplaintPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
 
+export type SlaStatus = 'ON_TRACK' | 'AT_RISK' | 'OVERDUE' | 'MET' | 'CLOSED'
+
 export interface ComplaintFoodReportMinimal {
   id: number
   title: string
   status: string
 }
 
+export interface ComplaintResponseResponder {
+  id: number
+  first_name: string
+  last_name: string
+  role: string
+}
+
+export interface ComplaintResponseItem {
+  id: number
+  complaint: number
+  responder: ComplaintResponseResponder | null
+  response_text: string
+  corrective_action: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ComplaintResponseCreatePayload {
+  response_text: string
+  corrective_action?: string
+}
+
 export interface Complaint {
   id: number
   food_report: ComplaintFoodReportMinimal
-  customer: UserMinimal
+  customer?: UserMinimal | null
   restaurant: RestaurantMinimal
   title: string
   description: string
@@ -56,6 +80,10 @@ export interface Complaint {
   submitted_at: string
   updated_at: string
   resolved_at: string | null
+  sla_deadline_at?: string | null
+  is_overdue?: boolean
+  sla_status?: SlaStatus
+  responses?: ComplaintResponseItem[]
 }
 
 export interface ComplaintCreatePayload {

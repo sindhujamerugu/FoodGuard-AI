@@ -114,9 +114,20 @@ describe('Profile Page & Customer Profile Completion', () => {
   })
 
   it('correctly adapts role badges and labels for all four roles', () => {
+    const { rerender } = renderProfile()
+    expect(screen.getAllByText('Customer').length).toBeGreaterThanOrEqual(1)
+
     // 1. Restaurant Partner
     mockUser.role = 'RESTAURANT_USER'
-    const { rerender } = renderProfile()
+    rerender(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <MemoryRouter>
+          <LanguageProvider>
+            <Profile />
+          </LanguageProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
     expect(screen.getAllByText('Restaurant').length).toBeGreaterThanOrEqual(1)
 
     // 2. Reviewer

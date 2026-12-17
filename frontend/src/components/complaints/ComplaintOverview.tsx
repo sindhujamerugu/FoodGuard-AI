@@ -50,7 +50,7 @@ export function ComplaintOverview({ complaint, showCustomer, reportLinkBase }: {
         </Link>
       </div>
 
-      {showCustomer && (
+      {showCustomer && complaint.customer && (
         <p className="mt-3 text-sm text-neutral-500">
           {t('complaints.overview.filedBy', {
             name: `${complaint.customer.first_name} ${complaint.customer.last_name}`,

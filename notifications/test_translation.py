@@ -94,11 +94,37 @@ class TestUntranslatableEventsFallBackHonestly(unittest.TestCase):
         text = serializer.get_localized_message(stub)
         self.assertEqual(text, "Your complaint status changed to RESOLVED.")
 
-    def test_escalation_created_falls_back_to_original_message(self):
+    def test_report_status_changed_falls_back_to_original_message(self):
         serializer = _serializer_with_language("te")
-        stub = _notification_stub(Notification.EventType.ESCALATION_CREATED, message="An escalation was created.")
+        stub = _notification_stub(Notification.EventType.REPORT_STATUS_CHANGED, message="Report status changed.")
         text = serializer.get_localized_message(stub)
-        self.assertEqual(text, "An escalation was created.")
+        self.assertEqual(text, "Report status changed.")
+
+    def test_escalation_created_translates_with_complaint_title(self):
+        serializer = _serializer_with_language("te")
+        stub = _notification_stub(
+            Notification.EventType.ESCALATION_CREATED,
+            related_complaint=SimpleNamespace(title="Food quality concern"),
+        )
+        text = serializer.get_localized_message(stub)
+        self.assertIn("Food quality concern", text)
+        self.assertTrue(any("ఀ" <= ch <= "౿" for ch in text))
+
+    def test_feedback_and_restaurant_response_events_are_localized(self):
+        for event_type in (
+            Notification.EventType.FEEDBACK_SUBMITTED,
+            Notification.EventType.FEEDBACK_APPROVED,
+            Notification.EventType.FEEDBACK_REJECTED,
+            Notification.EventType.RESTAURANT_RESPONDED,
+        ):
+            serializer = _serializer_with_language("ml")
+            stub = _notification_stub(
+                event_type,
+                related_complaint=SimpleNamespace(title="Food quality concern"),
+            )
+            text = serializer.get_localized_message(stub)
+            self.assertIn("Food quality concern", text)
+            self.assertTrue(any("ഀ" <= ch <= "ൿ" for ch in text))
 
     def test_missing_related_object_falls_back_to_original_message(self):
         """SET_NULL means related_report can legitimately be None (its
@@ -133,7 +159,7 @@ class TestMessageLanguageField(unittest.TestCase):
         self.assertEqual(serializer.get_message_language(stub), "en")
 
     def test_unsupported_language_reports_english(self):
-        serializer = _serializer_with_language("kn")
+        serializer = _serializer_with_language("fr")
         stub = _notification_stub(
             Notification.EventType.COMPLAINT_SUBMITTED,
             related_complaint=SimpleNamespace(title="x"),

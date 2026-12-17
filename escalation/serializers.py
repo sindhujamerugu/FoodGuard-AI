@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from complaints.models import Complaint
-from escalation.models import Escalation
+from escalation.models import Escalation, EscalationHistory
 
 User = get_user_model()
 
@@ -19,9 +19,46 @@ class UserMinimalSerializer(serializers.ModelSerializer):
 
 
 class ComplaintMinimalSerializer(serializers.ModelSerializer):
+    sla_deadline_at = serializers.DateTimeField(source="effective_sla_deadline", read_only=True)
+    is_overdue = serializers.BooleanField(read_only=True)
+    sla_status = serializers.CharField(read_only=True)
+
     class Meta:
         model = Complaint
-        fields = ["id", "title", "status", "category"]
+        fields = [
+            "id",
+            "title",
+            "status",
+            "category",
+            "priority",
+            "submitted_at",
+            "sla_deadline_at",
+            "is_overdue",
+            "sla_status",
+        ]
+        read_only_fields = fields
+
+
+class EscalationHistorySerializer(serializers.ModelSerializer):
+    actor = UserMinimalSerializer(read_only=True)
+    previous_assignee = UserMinimalSerializer(read_only=True)
+    new_assignee = UserMinimalSerializer(read_only=True)
+
+    class Meta:
+        model = EscalationHistory
+        fields = [
+            "id",
+            "action",
+            "from_level",
+            "to_level",
+            "previous_assignee",
+            "new_assignee",
+            "previous_status",
+            "new_status",
+            "reason",
+            "actor",
+            "created_at",
+        ]
         read_only_fields = fields
 
 
@@ -38,6 +75,7 @@ class EscalationReadSerializer(serializers.ModelSerializer):
     complaint = ComplaintMinimalSerializer(read_only=True)
     created_by = UserMinimalSerializer(read_only=True)
     assigned_to = UserMinimalSerializer(read_only=True)
+    history = EscalationHistorySerializer(many=True, read_only=True)
 
     class Meta:
         model = Escalation
@@ -51,9 +89,13 @@ class EscalationReadSerializer(serializers.ModelSerializer):
             "original_language",
             "status",
             "resolution_notes",
+            "is_auto_escalated",
+            "sla_breached_at",
+            "last_auto_escalated_at",
             "created_at",
             "updated_at",
             "resolved_at",
+            "history",
         ]
         read_only_fields = fields
 
@@ -149,4 +191,8 @@ class EscalationUpdateSerializer(serializers.ModelSerializer):
 
     def update(self, instance: Escalation, validated_data: dict) -> Escalation:
         from escalation.services import EscalationService
-        return EscalationService().update(instance, validated_data)
+        request = self.context.get("request")
+        requesting_user = request.user if request else None
+        return EscalationService().update(
+            instance, validated_data, requesting_user=requesting_user
+        )

@@ -31,7 +31,7 @@ Every feature below was traced across the React frontend, Django REST API, servi
 | Edit / Deactivate Restaurant | Owner (`RESTAURANT_USER`) or `ADMIN` | **Complete** | `PATCH /api/v1/restaurants/<id>/` (`RestaurantEdit.tsx`). Owner cannot self-verify (`is_verified` blocked with `403`). |
 | Claim Unclaimed Restaurant | `RESTAURANT_USER` | **Complete** | `POST /api/v1/restaurants/<id>/claim/` via modal in `RestaurantDashboard.tsx`. Transitions `claim_status` to `PENDING` and notifies reviewers/admins. |
 | Approve / Reject Claim & Verify Restaurant | `REVIEWER`, `ADMIN` | **Complete** | `POST /api/v1/restaurants/<id>/approve-claim/`, `reject-claim/`, and `PATCH` `is_verified` / `is_active` in `ReviewerRestaurants.tsx`. |
-| Restaurant Owner Complaint View/Response | `RESTAURANT_USER` | **Not Working / Missing** | Despite README mentioning restaurant owners viewing/responding to complaints, `complaints/views.py` explicitly excludes `RESTAURANT_USER` from seeing complaints (`filter(customer=request.user)` returns 0 rows), and `RestaurantDashboard.tsx` has no complaints UI. Restaurant owners only receive a notification if their restaurant is verified & claimed. |
+| Restaurant Owner Complaint View/Response | `RESTAURANT_USER` | **Complete** | Verified restaurant owners see complaints for their restaurant in the restaurant dashboard and can submit official responses/corrective actions from `RestaurantComplaintDetail.tsx`. |
 
 ---
 
@@ -52,7 +52,7 @@ Every feature below was traced across the React frontend, Django REST API, servi
 
 | Feature | Accessible By | Status | Implementation Details |
 |---|---|---|---|
-| Trigger & View AI Visual Assessment | `CUSTOMER` (own report), `REVIEWER`/`ADMIN` (any) | **Partial (Mock Mode locally)** | `POST /api/v1/reports/<id>/analyze/` & `GET /api/v1/reports/<id>/analysis/` (`ReportAIAnalysis.tsx`, `ReportDetail.tsx`, `AIReviewAssessment.tsx`). **Locally runs in Mock Mode** (`mock-foodguard-ai`, `risk: HUMAN_REVIEW`, `confidence: 0.0`) because `torch`/`torchvision` and `models/food_quality/model.pt` are not present. Even when trained via `render.yaml`, the repo only includes a synthetic geometric-shape generator, not a real food dataset. |
+| Trigger & View AI Visual Assessment | `CUSTOMER` (own report), `REVIEWER`/`ADMIN` (any) | **Partial (real-model artifacts unavailable)** | `POST /api/v1/reports/<id>/analyze/` and `GET /api/v1/reports/<id>/analysis/` use the MobileNetV3 inference path when all trained artifacts and runtime dependencies exist. Missing artifacts/dependencies return `503 MODEL_NOT_AVAILABLE`; no mock success or synthetic fallback is saved. No validated real-food artifacts are committed; the synthetic geometric-shape generator is not used for deployment. |
 | Mandatory Non-Certification Disclaimer | All viewers | **Complete** | `AIDisclaimer` component and backend messages explicitly clarify preliminary visual status only. |
 
 ---
@@ -73,8 +73,8 @@ Every feature below was traced across the React frontend, Django REST API, servi
 
 | Feature | Accessible By | Status | Implementation Details |
 |---|---|---|---|
-| Internal 3-Tier Escalation (`escalation` app) | `REVIEWER`, `ADMIN` | **Partial** | `POST/GET/PATCH /api/v1/escalations/`. Reviewers can **create** escalations via `EscalateCaseModal.tsx` (`LEVEL_1`/`2`/`3`), and `ReviewerComplaintDetail` displays escalation badge/timestamp, **but there is no UI page to list, manage, reassign, or resolve escalations** (`useUpdateEscalation` hook is unused in UI). |
-| Prototype 5-Level Food Safety Officer Routing (`food_safety_officers` app) | `CUSTOMER` (read-only seam), `ADMIN`/`REVIEWER` (backend/Django Admin) | **Partial (Prototype)** | Auto-routes new complaints when a `RestaurantOfficerMapping` exists; customer `ComplaintDetail.tsx` renders `OfficerWorkflowSeam.tsx`. **No React UI exists** for admins/reviewers to manage levels, officers, mappings, holds, or escalations (must use Django `/admin/` or raw API). SLA escalation requires running `python manage.py check_escalation_deadlines` externally. |
+| Internal 3-Tier Escalation and SLA Monitor (`escalation` app) | `REVIEWER`, `ADMIN` | **Complete** | `POST/GET/PATCH /api/v1/escalations/`; automatic priority-based deadline checks and escalation step-ups run through the scheduler. `/reviewer/escalations` provides SLA check, status/level/reassignment controls, resolution notes, and history. Row locking and fresh response history prevent stale-deadline and audit-response races. |
+| Prototype 5-Level Food Safety Officer Routing (`food_safety_officers` app) | `CUSTOMER` (read-only seam), `ADMIN`/`REVIEWER` (backend/Django Admin) | **Partial (Prototype)** | New complaints route when a `RestaurantOfficerMapping` exists; automatic deadline escalation skips terminal complaints and assignment creation is idempotent under a complaint row lock. Customer `ComplaintDetail.tsx` renders `OfficerWorkflowSeam.tsx`. Officer configuration, holds, and mapping management remain in Django Admin/API rather than React. |
 
 ---
 
@@ -84,8 +84,8 @@ Every feature below was traced across the React frontend, Django REST API, servi
 |---|---|---|---|
 | Submit Rating & Comments | `CUSTOMER` (own `RESOLVED`/`CLOSED` complaints) | **Complete** | `POST /api/v1/feedback/` (`FeedbackForm.tsx`, 1–5 stars, 1 feedback per complaint). |
 | View Own Feedback History | `CUSTOMER` | **Complete** | `GET /api/v1/feedback/` (`MyFeedback.tsx`) shows rating, comments, and moderation status (`PENDING`/`APPROVED`/`REJECTED`). |
-| Moderate Feedback (`APPROVED`/`REJECTED`) | `REVIEWER`, `ADMIN` | **Partial (Backend Only)** | `PATCH /api/v1/feedback/<id>/moderate/` exists and works in backend, **but there is NO frontend UI** for reviewers/admins to moderate feedback. |
-| Restaurant Aggregated Rating | All authenticated users | **Partial (Backend Only)** | `GET /api/v1/restaurants/<id>/rating/` returns average & distribution of `APPROVED` feedback, **but no UI page or card calls it** (`useRestaurantRating` hook is unused). |
+| Moderate Feedback (`APPROVED`/`REJECTED`) | `REVIEWER`, `ADMIN` | **Complete** | `PATCH /api/v1/feedback/<id>/moderate/` is available in `/reviewer/feedback`; internal moderation notes are not returned by the customer-safe read serializer. |
+| Restaurant Aggregated Rating | All authenticated users | **Complete** | `GET /api/v1/restaurants/<id>/rating/` aggregates only approved feedback; `RestaurantRatingSummary` renders the rating and empty/error states in customer and restaurant complaint details. |
 
 ---
 
@@ -93,7 +93,7 @@ Every feature below was traced across the React frontend, Django REST API, servi
 
 | Feature | Accessible By | Status | Implementation Details |
 |---|---|---|---|
-| In-App Notifications | All authenticated users | **Complete** | `Notifications.tsx` (customer), `ReviewerNotifications.tsx` (reviewer/admin), plus `Topbar.tsx` unread badge. Polls `/api/v1/notifications/` every 60 seconds. Supports mark-read and mark-all-read. **Note:** `RESTAURANT_USER` receives backend notifications on claim approval/rejection/complaints, but has no `/notifications` link in `RESTAURANT_NAV` and `RoleGuard` blocks them from `/notifications`! |
+| In-App Notifications | All authenticated users | **Complete** | `Notifications.tsx` (customer/restaurant user), `ReviewerNotifications.tsx` (reviewer/admin), plus `Topbar.tsx` unread badge. Polls `/api/v1/notifications/` every 60 seconds. Supports mark-read and mark-all-read. |
 | Admin Analytics Dashboard | `ADMIN` (UI), `REVIEWER`/`ADMIN` (API) | **Complete** | `GET /api/v1/analytics/summary/` (`AdminDashboard.tsx`). Live SQL `COUNT` aggregations for reports, complaints, AI analyses, and restaurants pending verification. |
-| Multilingual UI (i18n) | Public + All authenticated users | **Partial** | 7 UI languages supported in `LanguageContext.tsx` (`en`, `te`, `hi`, `ta`, `kn`, `mr`, `ml`) with `localStorage` persistence & backend `preferred_language` sync. However, many reviewer, restaurant, and feedback pages still use hardcoded English copy, `translation/strings.py` only covers `en`/`te`/`hi` for AI/3 notification types, and `LanguageSettings.tsx` (`/language-settings`) has no navigation link in sidebar/topbar. |
+| Multilingual UI and backend static messages | Public + All authenticated users | **Partial** | Seven UI dictionaries (`en`, `te`, `hi`, `ta`, `kn`, `mr`, `ml`) have matching keys and persist/sync language preference. Backend static strings and supported notification templates cover all seven languages. Some legacy screens still contain hard-coded English text; user-entered content is preserved in its original language and is not machine translated. |
 | Live User-Content Translation | All users | **Not Implemented (Stub)** | `TranslationService` uses `NullTranslationProvider` (`TRANSLATION_PROVIDER=none`), returning `status="unavailable"` and is never called anywhere. User descriptions remain in original language. |

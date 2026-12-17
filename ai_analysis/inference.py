@@ -103,6 +103,9 @@ def _load_artifacts():
     if _model is not None:
         return  # already loaded
 
+    if not _MODEL_PT.is_file() or not _LABEL_MAP.is_file() or not _TRAIN_CFG.is_file():
+        raise FileNotFoundError("Food-quality model artifacts are incomplete.")
+
     with _lock:
         if _model is not None:
             return  # double-check after acquiring lock
@@ -171,7 +174,9 @@ def run_inference(image_path: str) -> Dict:
         model_version   : str
         human_review    : bool
 
-    Never raises — returns a HUMAN_REVIEW fallback on any error.
+    Invalid image content returns HUMAN_REVIEW. Missing artifacts and inference
+    runtime failures raise so the service can report an unavailable/failed model
+    instead of presenting a fabricated result.
     """
     _load_artifacts()
 
@@ -192,8 +197,8 @@ def run_inference(image_path: str) -> Dict:
         confidence, idx = float(probs.max()), int(probs.argmax())
         predicted_class = _label_map["idx2label"][str(idx)]
 
-    except (UnidentifiedImageError, OSError, KeyError, RuntimeError, Exception):
-        # On any error: fall back to HUMAN_REVIEW, log nothing to user
+    except (UnidentifiedImageError, OSError, ValueError):
+        # Invalid image input is not a model prediction.
         return _human_review_result(confidence=0.0, reason="inference_error")
 
     # Low-confidence → HUMAN_REVIEW regardless of predicted class

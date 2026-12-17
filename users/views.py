@@ -8,6 +8,7 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenRefreshView
 
+from users.models import User
 from users.serializers import (
     LoginSerializer,
     LogoutSerializer,
@@ -186,6 +187,31 @@ class LogoutView(APIView):
             {"detail": "Successfully logged out."},
             status=status.HTTP_200_OK,
         )
+
+
+class StaffUsersListView(APIView):
+    """
+    GET /api/v1/auth/staff/ — active REVIEWER and ADMIN accounts available for
+    escalation assignment/reassignment (REVIEWER/ADMIN only).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request: Request) -> Response:
+        if request.user.role not in (User.Role.REVIEWER, User.Role.ADMIN):
+            return Response(
+                {"detail": "Only reviewers or admins may view assignable staff."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        staff = (
+            User.objects.filter(
+                is_active=True,
+                role__in=[User.Role.REVIEWER, User.Role.ADMIN],
+            )
+            .order_by("role", "first_name", "last_name", "id")
+            .values("id", "email", "first_name", "last_name", "role")
+        )
+        return Response(list(staff), status=status.HTTP_200_OK)
 
 
 # Re-export simplejwt's TokenRefreshView under our URL namespace

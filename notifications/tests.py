@@ -3,14 +3,17 @@ FoodGuard AI — notifications app test suite.
 
 Covers: model creation, service fan-out to reviewers/admins, ownership on
 list/detail, is_read toggle, and one test per real hook point proving the
-existing workflow services actually create a notification (not mocked).
+existing workflow services actually create a notification when the workflow
+completes successfully.
 """
+
+from unittest.mock import patch
 
 from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from ai_analysis.services import AIAnalysisService
+from ai_analysis.services import AIAnalysisService, ModelNotAvailableError
 from complaints.models import Complaint
 from complaints.services import ComplaintService
 from escalation.services import EscalationService
@@ -161,7 +164,7 @@ class TestNotificationHookPoints(APITestCase):
             ).exists()
         )
 
-    def test_10_ai_analysis_completion_notifies_customer(self):
+    def test_10_missing_ai_model_does_not_notify_customer(self):
         customer = make_user()
         restaurant = make_restaurant()
         report = FoodReport.objects.create(
@@ -170,9 +173,11 @@ class TestNotificationHookPoints(APITestCase):
         )
         report.image.save("img.png", make_png(), save=True)
 
-        AIAnalysisService().analyze_food_report(report)
+        with patch.object(AIAnalysisService, "_has_model_artifacts", return_value=False):
+            with self.assertRaises(ModelNotAvailableError):
+                AIAnalysisService().analyze_food_report(report)
 
-        self.assertTrue(
+        self.assertFalse(
             Notification.objects.filter(
                 recipient=customer, event_type=Notification.EventType.AI_ANALYSIS_COMPLETED,
                 related_report=report,

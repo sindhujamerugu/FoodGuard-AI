@@ -47,6 +47,10 @@ vi.mock('@/hooks/useComplaints', () => ({
     mutateAsync: mockMutateAsync,
     isPending: false,
   }),
+  useSubmitComplaintResponse: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
 }))
 
 vi.mock('@/hooks/useReports', () => ({

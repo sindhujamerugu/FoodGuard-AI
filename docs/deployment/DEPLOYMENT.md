@@ -1,13 +1,11 @@
 # FoodGuard AI — Deployment Guide (Render + Vercel)
 
-> **Model status reminder:** the deployed backend serves the same
-> **SYNTHETIC DEVELOPMENT MODEL** described in `docs/ml/TRAINING_PIPELINE.md`
-> and `README.md` — trained on deterministically generated synthetic
-> images, not real food. It exists to prove the pipeline and Django
-> integration work end-to-end in a real hosted environment. It is **not
-> real-world validated** and must never be presented as evidence of
-> FoodGuard's real accuracy. Real-world dataset acquisition, licensing, and
-> holdout evaluation remain **NOT COMPLETED** (see `docs/datasets/`).
+> **Model status reminder:** the deployed backend returns `503
+> MODEL_NOT_AVAILABLE` until a complete, validated real-food model bundle is
+> provisioned. The synthetic training pipeline is for pipeline verification
+> only; its output must not be used for customer assessments. Real-world
+> dataset acquisition, licensing, and holdout evaluation remain **NOT
+> COMPLETED** (see `docs/datasets/`).
 
 This guide only prepares/documents deployment. Nothing here has been
 deployed as part of writing it.
@@ -65,7 +63,7 @@ automatically — you can skip creating it by hand.
 2. Runtime: **Python 3**. Root directory: repo root.
 3. **Build Command:**
    ```bash
-   pip install -r requirements-render.txt && python manage.py collectstatic --noinput && python -m src.data.synthetic.generate_dataset && python -m src.ml.train --manifest data/synthetic/food_quality/manifest.jsonl --data-root data --output-dir models/food_quality --img-size 128 --epochs 12 --batch-size 16 --seed 20260927 --device cpu
+   pip install -r requirements-render.txt && python manage.py collectstatic --noinput
    ```
 4. **Start Command:**
    ```bash
@@ -77,34 +75,21 @@ automatically — you can skip creating it by hand.
    `DATABASE_URL` automatically, under the service's **Environment** tab →
    **Add Environment Variable** → **Add from Database**).
 
-## 4. Why the build trains a model
+## 4. AI model artifact requirement
 
-Model binaries are intentionally `.gitignore`d in this repo (see the
-`.gitignore` comment block) — they are never committed. Rather than
-carving out an exception and checking a binary `.pt` file into git
-history, the build step regenerates the small, clearly-labeled
-**synthetic development dataset** (`src/data/synthetic/`) and runs the
-**real, unmodified** training pipeline (`src.ml.train`) against it. This:
+The Render build installs the inference runtime but does not generate a
+model from synthetic data. Synthetic geometric-shape artifacts are not
+validated food-quality models and must not be used to produce customer
+assessments. The API returns `503 MODEL_NOT_AVAILABLE` until all three
+validated artifacts (`model.pt`, `label_map.json`, and `train_config.json`)
+are supplied.
 
-- keeps the existing "never commit model binaries" convention intact,
-- guarantees `AIAnalysisService` finds a real artifact at
-  `FOOD_QUALITY_MODEL_DIR` and exercises the real inference path (not the
-  mock fallback) on every deploy,
-- takes about a minute on Render's build machine (verified locally: ~50s
-  on CPU),
-- is fully reproducible (fixed seed) and self-documenting — anyone reading
-  the build log sees exactly where the model came from.
-
-**If/when a real, food-trained model exists**, replace this build step
-with one of:
-- a Render **persistent Disk** mounted at `/opt/render/project/src/models`
-  (Render disks require a paid instance type), populated once via
-  Render's Shell tab, or
-- fetching the artifact from external object storage (S3/GCS/etc.) as a
-  build step, using a signed URL stored as a Render secret env var.
-
-Either way, do **not** commit the real model to git; the placement
-mechanism should stay separate from git regardless of which one you pick.
+Model binaries remain outside Git. Once a real-food model has been trained
+and validated, provision the artifacts through a controlled delivery
+mechanism, such as a persistent disk or private object storage. Set
+`FOOD_QUALITY_MODEL_DIR` to the mounted/downloaded directory and ensure the
+web service account can read it. Do not fetch artifacts from an unsigned or
+user-controlled URL, and do not point production at the synthetic pipeline.
 
 ## 5. Render environment variables (full list)
 
@@ -117,13 +102,14 @@ mechanism should stay separate from git regardless of which one you pick.
 | `CORS_ALLOWED_ORIGINS` | Yes | Frontend origin(s), comma-separated, full `https://` URLs |
 | `DATABASE_URL` | Yes | From the linked Render Postgres instance (automatic via Blueprint or "Add from Database") |
 | `AI_CONFIDENCE_THRESHOLD` | No (default 0.70) | Leave default unless you have a reason to change it |
+| `FOOD_QUALITY_MODEL_DIR` | No | Path containing validated model artifacts; without artifacts the AI API returns `MODEL_NOT_AVAILABLE` |
 | `TRANSLATION_PROVIDER` | No (default `none`) | Leave as `none` — no real provider is wired up |
 | `SERVE_MEDIA_VIA_DJANGO` | No (default `True`) | Leave `True` unless you put an object store/CDN in front of `/media/` |
 | `PYTHON_VERSION` | Recommended | `3.12.8` (or your matching local version) |
 
 **Not needed on Render:** `DATABASE_NAME`/`USER`/`PASSWORD`/`HOST`/`PORT`
-(superseded by `DATABASE_URL`), `FOOD_QUALITY_MODEL_DIR` (default already
-matches where the build step writes the model).
+(superseded by `DATABASE_URL`). `FOOD_QUALITY_MODEL_DIR` is optional only
+when the artifacts are mounted at the default path.
 
 ## 6. Known Render limitation: ephemeral filesystem
 
@@ -138,8 +124,9 @@ deploys (a new deploy = a new filesystem). This means:
   `django-storages`). Add a Render persistent Disk mounted at the app's
   `media/` directory if you need uploads to survive a redeploy, or accept
   the limitation for an MVP demo.
-- **The synthetic model** is unaffected by this — it is *regenerated* on
-  every deploy's build step (see section 4), so there's nothing to lose.
+- **Model artifacts** are not generated by the build. Provision validated
+  artifacts through your chosen delivery mechanism after the dataset and
+  model have passed review.
 
 ## 7. Deploying the frontend to Vercel
 
@@ -196,13 +183,10 @@ curl -i -X POST $BACKEND/api/v1/auth/login/ \
 # 3. Authenticated profile
 curl -i $BACKEND/api/v1/auth/profile/ -H "Authorization: Bearer <access>"
 
-# 4. AI analysis (requires a report with an image; via the frontend is
-#    easiest — log in, create+submit a report with an image, run analysis,
-#    and confirm the response includes predicted_class/confidence/risk and
-#    an honest, non-fabricated message. Since this is the synthetic model,
-#    a real food photo will most likely return HUMAN_REVIEW / low
-#    confidence -- that is CORRECT behavior, not a bug: the model was
-#    never trained to recognize real food.)
+# 4. AI analysis (requires a report with an image). Until validated model
+#    artifacts are provisioned, the endpoint should return HTTP 503 with
+#    code MODEL_NOT_AVAILABLE. After provisioning and validation, confirm
+#    the response contains an inference result from that configured model.
 
 # 5. Roles: repeat steps 2-3 for each role you need to check (reviewer,
 #    admin, restaurant user) using accounts created via Django admin
@@ -229,7 +213,7 @@ test data in the production database.
 | CORS error in browser console | Vercel origin missing/mismatched in `CORS_ALLOWED_ORIGINS` | Must be the exact scheme+host Vercel serves from, comma-separated if multiple, no trailing slash |
 | `CSRF verification failed` (only relevant to `/admin/`) | Origin missing from `DJANGO_CSRF_TRUSTED_ORIGINS` | Add both backend and frontend origins with scheme |
 | Infinite redirect loop / "too many redirects" | `SECURE_SSL_REDIRECT` fighting the proxy — should already be handled by `SECURE_PROXY_SSL_HEADER` (added in this change) | Confirm you didn't remove that setting; Render always terminates TLS in front of the app |
-| AI analysis always returns mock (`mock-foodguard-ai`) results | Build step's training/generation command failed or was skipped, so `models/food_quality/model.pt` doesn't exist | Check the Render build logs for `src.data.synthetic.generate_dataset` / `src.ml.train` output; re-deploy |
-| Build fails downloading ImageNet weights | Render's build network blocked `download.pytorch.org` | Not expected in normal Render builds (same domain family as the PyTorch wheel index already used); if it happens, this is an environment-specific network policy issue, not a pipeline bug — see `docs/ml/TRAINING_PIPELINE.md`. A `--no-pretrained-backbone` fallback exists in `src/ml/train.py` but was verified locally to under-fit within the default 12-epoch/3-epoch-freeze schedule for this task's synthetic dataset — using it well would need a `TrainingConfig` override (e.g. `freeze_backbone_epochs=0` and more epochs), which isn't exposed as a CLI flag today |
+| AI analysis returns `MODEL_NOT_AVAILABLE` | Validated model artifacts are not provisioned or the configured path is unreadable/incomplete | Confirm `FOOD_QUALITY_MODEL_DIR` and that all three artifacts are readable. Do not substitute synthetic pipeline artifacts. |
+| Model fails to load | Artifact/runtime mismatch, invalid model files, or incompatible PyTorch versions | Check application logs, validate the artifact bundle against the configured inference code/runtime, and redeploy a validated bundle |
 | Uploaded report images 404 after a while | Render's ephemeral filesystem (see section 6) — the image was written on one deploy's disk and is gone after the next | Expected MVP-scale limitation; add a persistent Disk or object storage if this matters for your use case |
 | `relation "..." does not exist` after deploy | Migrations didn't run | Confirm the start command includes `python manage.py migrate --noinput` before `gunicorn` starts |

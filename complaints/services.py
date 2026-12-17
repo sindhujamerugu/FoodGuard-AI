@@ -18,7 +18,13 @@ from django.db import transaction
 from django.utils import timezone
 
 from food_reports.models import FoodReport
-from complaints.models import Complaint, ComplaintInvestigation, ReviewerActivity
+from complaints.models import (
+    Complaint,
+    ComplaintInvestigation,
+    ComplaintResponse,
+    ReviewerActivity,
+    compute_complaint_sla_deadline,
+)
 from users.models import User
 
 
@@ -244,6 +250,7 @@ class ComplaintService:
         self._check_report_submitted(food_report)
         self._check_no_existing_complaint(food_report)
 
+        now = timezone.now()
         complaint = Complaint.objects.create(
             food_report=food_report,
             customer=requesting_user,
@@ -255,6 +262,7 @@ class ComplaintService:
             category=category,
             status=Complaint.Status.SUBMITTED,
             priority=Complaint.Priority.LOW,
+            sla_deadline_at=compute_complaint_sla_deadline(now, Complaint.Priority.LOW),
         )
 
         from notifications.models import Notification
@@ -354,6 +362,14 @@ class ComplaintService:
                     complaint.resolved_at = timezone.now()
             else:
                 complaint.resolved_at = None
+
+            if (
+                complaint.priority != previous_priority
+                and current_status in (Complaint.Status.SUBMITTED, Complaint.Status.UNDER_REVIEW)
+            ):
+                complaint.sla_deadline_at = compute_complaint_sla_deadline(
+                    complaint.submitted_at or timezone.now(), complaint.priority
+                )
 
             complaint.save()
             self._record_review_activity(
@@ -503,3 +519,79 @@ class ComplaintService:
                 f"Allowed transitions from '{current}': "
                 + (", ".join(sorted(allowed)) if allowed else "none (terminal state)")
             )
+
+
+class ComplaintResponseService:
+    """Service layer for verified restaurant owner responses & corrective actions."""
+
+    def create_response(
+        self,
+        *,
+        complaint: Complaint,
+        requesting_user,
+        response_text: str,
+        corrective_action: str = "",
+    ) -> ComplaintResponse:
+        if requesting_user.role != User.Role.RESTAURANT_USER:
+            raise ComplaintError("Only restaurant owners may submit responses.")
+
+        if complaint.restaurant.owner_id != requesting_user.pk or not complaint.restaurant.is_verified:
+            raise ComplaintError(
+                "Only the verified owner of the associated restaurant may respond to this complaint."
+            )
+
+        if complaint.is_terminal:
+            raise ComplaintError(
+                f"Cannot submit a response to a {complaint.status.lower()} complaint."
+            )
+
+        cleaned_response = (response_text or "").strip()
+        if not cleaned_response:
+            raise ComplaintError("Response text cannot be blank.")
+        cleaned_action = (corrective_action or "").strip()
+
+        with transaction.atomic():
+            response_obj = ComplaintResponse.objects.create(
+                complaint=complaint,
+                responder=requesting_user,
+                response_text=cleaned_response,
+                corrective_action=cleaned_action,
+            )
+
+            ReviewerActivity.objects.create(
+                actor=requesting_user,
+                complaint=complaint,
+                action_type=ReviewerActivity.ActionType.RESTAURANT_RESPONSE_ADDED,
+                summary=(
+                    f"Restaurant response submitted by {requesting_user.full_name or requesting_user.email} "
+                    f"for '{complaint.restaurant.name}'."
+                ),
+                metadata={
+                    "response_id": response_obj.pk,
+                    "has_corrective_action": bool(cleaned_action),
+                },
+            )
+
+        from notifications.models import Notification
+        from notifications.services import NotificationService
+
+        svc = NotificationService()
+        svc.notify(
+            recipient=complaint.customer,
+            event_type=Notification.EventType.RESTAURANT_RESPONDED,
+            message=(
+                f"{complaint.restaurant.name} submitted a response to your complaint "
+                f"#{complaint.pk} ({complaint.title})."
+            ),
+            related_complaint=complaint,
+        )
+        svc.notify_reviewers_and_admins(
+            event_type=Notification.EventType.RESTAURANT_RESPONDED,
+            message=(
+                f"{complaint.restaurant.name} submitted a response on complaint "
+                f"#{complaint.pk} ({complaint.title})."
+            ),
+            related_complaint=complaint,
+        )
+
+        return response_obj

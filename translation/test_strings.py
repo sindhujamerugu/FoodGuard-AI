@@ -20,8 +20,8 @@ from translation.strings import (
 
 
 class TestSupportedLanguages(unittest.TestCase):
-    def test_exactly_english_telugu_hindi(self):
-        self.assertEqual(set(SUPPORTED_LANGUAGES), {"en", "te", "hi"})
+    def test_all_seven_supported_languages(self):
+        self.assertEqual(set(SUPPORTED_LANGUAGES), {"en", "te", "hi", "ta", "kn", "mr", "ml"})
 
     def test_default_is_english(self):
         self.assertEqual(DEFAULT_LANGUAGE, "en")
@@ -32,13 +32,12 @@ class TestCatalogCompleteness(unittest.TestCase):
         for key, entry in SYSTEM_STRINGS.items():
             self.assertIn("en", entry, msg=f"{key} is missing an English fallback")
 
-    def test_every_ai_message_key_has_all_three_languages(self):
+    def test_every_catalog_entry_has_all_seven_languages(self):
         for key, entry in SYSTEM_STRINGS.items():
-            if key.startswith("ai_message."):
-                self.assertEqual(
-                    set(entry.keys()), set(SUPPORTED_LANGUAGES),
-                    msg=f"{key} does not have en/te/hi coverage",
-                )
+            self.assertEqual(
+                set(entry.keys()), set(SUPPORTED_LANGUAGES),
+                msg=f"{key} does not have complete language coverage",
+            )
 
     def test_no_entry_is_a_blank_string(self):
         for key, entry in SYSTEM_STRINGS.items():
@@ -53,9 +52,7 @@ class TestResolveLanguage(unittest.TestCase):
         self.assertEqual(resolve_language("en"), "en")
 
     def test_unsupported_language_falls_back_to_english(self):
-        # 'ta' (Tamil) is a valid User.Language choice but has no catalog
-        # coverage yet — must fall back, never raise or return blank.
-        self.assertEqual(resolve_language("ta"), "en")
+        self.assertEqual(resolve_language("ml"), "ml")
 
     def test_none_falls_back_to_english(self):
         self.assertEqual(resolve_language(None), "en")

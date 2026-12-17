@@ -37,7 +37,17 @@ class EscalationListCreateView(APIView):
     def get(self, request: Request) -> Response:
         qs = Escalation.objects.select_related(
             "complaint", "created_by", "assigned_to"
+        ).prefetch_related(
+            "history__actor",
+            "history__previous_assignee",
+            "history__new_assignee",
         ).all()
+        status_filter = request.query_params.get("status")
+        if status_filter:
+            qs = qs.filter(status=status_filter)
+        level_filter = request.query_params.get("level")
+        if level_filter:
+            qs = qs.filter(escalation_level=level_filter)
         serializer = EscalationReadSerializer(qs, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -80,6 +90,10 @@ class EscalationDetailView(APIView):
         try:
             return Escalation.objects.select_related(
                 "complaint", "created_by", "assigned_to"
+            ).prefetch_related(
+                "history__actor",
+                "history__previous_assignee",
+                "history__new_assignee",
             ).get(pk=pk)
         except Escalation.DoesNotExist:
             return None
@@ -120,7 +134,10 @@ class EscalationDetailView(APIView):
             )
 
         serializer = EscalationUpdateSerializer(
-            escalation, data=request.data, partial=True
+            escalation,
+            data=request.data,
+            partial=True,
+            context={"request": request},
         )
         if not serializer.is_valid():
             return Response(
@@ -134,7 +151,26 @@ class EscalationDetailView(APIView):
                 {"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST
             )
 
+        # The request object was prefetched before the service appended history.
+        # Re-fetch so the response includes the newly written audit entry.
+        updated = self._get_object(updated.pk)
         return Response(
             EscalationReadSerializer(updated).data,
             status=status.HTTP_200_OK,
         )
+
+
+class EscalationRunSlaCheckView(APIView):
+    """
+    POST /api/v1/escalations/run-sla-check/ — manually trigger SLA deadline
+    monitoring on demand (REVIEWER/ADMIN only), in addition to the automatic
+    background scheduler.
+    """
+
+    permission_classes = [IsReviewerOrAdmin]
+
+    def post(self, request: Request) -> Response:
+        from escalation.scheduler import run_sla_cycle
+
+        result = run_sla_cycle(dry_run=False)
+        return Response(result, status=status.HTTP_200_OK)

@@ -40,3 +40,22 @@ export function useUpdateEscalation(id: number) {
     },
   })
 }
+
+export function useStaffUsers() {
+  return useQuery({
+    queryKey: ['auth', 'staff'] as const,
+    queryFn: escalationsApi.staff,
+    staleTime: 60_000,
+  })
+}
+
+export function useRunSlaCheck() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: escalationsApi.runSlaCheck,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.escalations.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.complaints.all })
+    },
+  })
+}

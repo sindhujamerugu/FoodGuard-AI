@@ -42,9 +42,10 @@ FoodGuard AI uses a **decoupled client-server architecture**:
                   v                               v
 +---------------------------------+   +-----------------------------+
 |     PostgreSQL 18 Database      |   |   AI Visual Assessment      |
-|   Native Windows Service (5432) |   |   MobileNetV3-Small (PyTorch|
-|   Stores users, restaurants,    |   |   optional) or Mock Fallback|
-|   reports, complaints, etc.     |   |   -> HUMAN_REVIEW           |
+|   Native Windows Service (5432) |   |   MobileNetV3-Small with a  |
+|   Stores users, restaurants,    |   |   validated model bundle;   |
+|   reports, complaints, etc.     |   |   absent -> HTTP 503        |
+|                                 |   |   MODEL_NOT_AVAILABLE       |
 +---------------------------------+   +-----------------------------+
 ```
 
@@ -67,7 +68,7 @@ The Django backend is split into **11 focused apps** under the project root. Vie
 | `users` | Custom email-based `User` model, roles, JWT login/register/logout/profile | Referenced as FK by nearly all apps |
 | `restaurants` | Restaurant CRUD, ownership claim workflow (`UNCLAIMED -> PENDING -> CLAIMED`), verification | `users`, `notifications` |
 | `food_reports` | Report creation (`DRAFT`), 4-stage Pillow image validation, optional GPS coordinates, `DRAFT -> SUBMITTED` state machine | `users`, `restaurants`, `notifications` |
-| `ai_analysis` | Triggers/retrieves `AIAnalysis` (`1-to-1` with `FoodReport`); loads MobileNetV3-Small if `model.pt` exists or falls back safely to mock mode | `food_reports`, `notifications`, `translation` |
+| `ai_analysis` | Triggers/retrieves `AIAnalysis` (`1-to-1` with `FoodReport`); requires a complete validated model bundle and reports `MODEL_NOT_AVAILABLE` when unavailable | `food_reports`, `notifications`, `translation` |
 | `complaints` | Formal complaints (`1` per submitted report), status/priority workflow, structured `ComplaintInvestigation`, immutable `ReviewerActivity` audit log | `food_reports`, `restaurants`, `users`, `notifications`, `food_safety_officers` |
 | `escalation` | Internal 3-tier (`LEVEL_1`, `LEVEL_2`, `LEVEL_3`) escalation workflow (`PENDING -> IN_REVIEW -> RESOLVED -> CLOSED`) | `complaints`, `users`, `notifications` |
 | `feedback` | Customer 1–5 star satisfaction ratings on `RESOLVED`/`CLOSED` complaints, moderation (`PENDING`/`APPROVED`/`REJECTED`), restaurant rating aggregation | `complaints`, `restaurants`, `users`, `notifications` |
@@ -81,4 +82,4 @@ The Django backend is split into **11 focused apps** under the project root. Vie
 - Static assets for Django Admin and Swagger/ReDoc UI are served via `WhiteNoiseMiddleware`.
 
 ### 4. Standalone ML & Data Tooling (`src/`)
-- `src/ml/` and `src/data/` are standalone Python modules (not imported at runtime by Django unless training/generating datasets). When `models/food_quality/model.pt` and `label_map.json` are generated and PyTorch is installed, `ai_analysis/inference.py` lazily imports PyTorch to run CPU inference. Without `model.pt`, the backend seamlessly operates in mock mode (`HUMAN_REVIEW`).
+- `src/ml/` and `src/data/` are standalone Python modules (not imported at runtime by Django unless training/generating datasets). When a complete, validated model bundle is provisioned and PyTorch is installed, `ai_analysis/inference.py` lazily imports PyTorch to run CPU inference. Without the required artifacts or runtime dependency, the API returns `503 MODEL_NOT_AVAILABLE`; it never substitutes a mock prediction.

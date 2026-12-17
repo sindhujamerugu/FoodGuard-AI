@@ -31,7 +31,12 @@ export default function ReportAIAnalysis() {
     try {
       await runAnalysis.mutateAsync()
     } catch (error) {
-      setRunError(toApiError(error).message)
+      const apiError = toApiError(error)
+      setRunError(
+        apiError.body?.code === 'MODEL_NOT_AVAILABLE'
+          ? t('ai.assessment.modelNotAvailable')
+          : apiError.message,
+      )
     }
   }
 

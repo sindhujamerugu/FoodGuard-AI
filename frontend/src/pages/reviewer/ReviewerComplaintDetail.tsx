@@ -31,6 +31,7 @@ import { ConfirmationModal } from '@/components/reviewer/ConfirmationModal'
 import { EscalateCaseModal } from '@/components/reviewer/EscalateCaseModal'
 import { ImageViewerModal } from '@/components/reviewer/ImageViewerModal'
 import { RejectComplaintModal } from '@/components/reviewer/RejectComplaintModal'
+import { RestaurantResponsesSection } from '@/components/complaints/RestaurantResponsesSection'
 import { useComplaint, useUpdateComplaint } from '@/hooks/useComplaints'
 import { useReport } from '@/hooks/useReports'
 import { useAIAnalysis, useRunAIAnalysis } from '@/hooks/useAIAnalysis'
@@ -311,11 +312,11 @@ export default function ReviewerComplaintDetail() {
                   Submitting Customer
                 </div>
                 <p className="mt-1 text-sm font-semibold text-neutral-900">
-                  {complaint.customer.first_name} {complaint.customer.last_name}
+                  {complaint.customer ? `${complaint.customer.first_name} ${complaint.customer.last_name}` : '—'}
                 </p>
                 <p className="mt-0.5 text-xs text-neutral-600 flex items-center gap-1 truncate">
                   <Mail className="size-3 text-neutral-400" />
-                  {complaint.customer.email}
+                  {complaint.customer?.email ?? ''}
                 </p>
                 <p className="mt-2 text-[11px] text-neutral-400">
                   Language: {complaint.original_language?.toUpperCase() || 'EN'}
@@ -353,6 +354,12 @@ export default function ReviewerComplaintDetail() {
               </Button>
             </Link>
           </div>
+
+          <RestaurantResponsesSection
+            complaintId={complaint.id}
+            complaintStatus={complaint.status}
+            responses={complaint.responses ?? []}
+          />
         </div>
 
         {/* ======================================================== */}

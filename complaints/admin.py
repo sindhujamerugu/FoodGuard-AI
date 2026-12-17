@@ -1,6 +1,14 @@
 from django.contrib import admin
 
-from complaints.models import Complaint
+from complaints.models import Complaint, ComplaintResponse
+
+
+@admin.register(ComplaintResponse)
+class ComplaintResponseAdmin(admin.ModelAdmin):
+    list_display = ("id", "complaint", "responder", "created_at")
+    search_fields = ("complaint__title", "responder__email", "response_text", "corrective_action")
+    readonly_fields = ("created_at", "updated_at")
+    ordering = ("-created_at",)
 
 
 @admin.register(Complaint)

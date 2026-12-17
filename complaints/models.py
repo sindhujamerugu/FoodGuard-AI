@@ -1,5 +1,20 @@
+from datetime import timedelta
+
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
+
+
+def compute_complaint_sla_deadline(submitted_at, priority: str):
+    """Return the SLA deadline timestamp for a complaint's priority tier."""
+    hours_map = getattr(
+        settings,
+        "COMPLAINT_SLA_HOURS",
+        {"CRITICAL": 12, "HIGH": 24, "MEDIUM": 72, "LOW": 120},
+    )
+    hours = int(hours_map.get(priority, 72))
+    base = submitted_at or timezone.now()
+    return base + timedelta(hours=hours)
 
 
 class ReviewerActivity(models.Model):
@@ -23,6 +38,7 @@ class ReviewerActivity(models.Model):
         INVESTIGATION_UPDATED = "INVESTIGATION_UPDATED", "Investigation updated"
         INVESTIGATION_COMPLETED = "INVESTIGATION_COMPLETED", "Investigation completed"
         INVESTIGATION_AWAITING_INFORMATION = "INVESTIGATION_AWAITING_INFORMATION", "Investigation awaiting information"
+        RESTAURANT_RESPONSE_ADDED = "RESTAURANT_RESPONSE_ADDED", "Restaurant response added"
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -317,6 +333,13 @@ class Complaint(models.Model):
         verbose_name="rejected at",
     )
 
+    sla_deadline_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        verbose_name="SLA deadline at",
+    )
+
     # ------------------------------------------------------------------
     # Meta
     # ------------------------------------------------------------------
@@ -361,3 +384,79 @@ class Complaint(models.Model):
     @property
     def is_terminal(self) -> bool:
         return self.status in (self.Status.CLOSED, self.Status.REJECTED)
+
+    @property
+    def effective_sla_deadline(self):
+        return self.sla_deadline_at or compute_complaint_sla_deadline(
+            self.submitted_at, self.priority
+        )
+
+    @property
+    def is_sla_eligible(self) -> bool:
+        return self.status in (self.Status.SUBMITTED, self.Status.UNDER_REVIEW)
+
+    @property
+    def is_overdue(self) -> bool:
+        return self.is_sla_eligible and timezone.now() > self.effective_sla_deadline
+
+    @property
+    def sla_status(self) -> str:
+        if self.status in (self.Status.RESOLVED, self.Status.CLOSED):
+            if self.resolved_at and self.resolved_at <= self.effective_sla_deadline:
+                return "MET"
+            return "CLOSED"
+        if self.status == self.Status.REJECTED:
+            return "CLOSED"
+        now = timezone.now()
+        deadline = self.effective_sla_deadline
+        if now > deadline:
+            return "OVERDUE"
+        if (deadline - now) <= timedelta(hours=6):
+            return "AT_RISK"
+        return "ON_TRACK"
+
+
+class ComplaintResponse(models.Model):
+    """
+    Restaurant owner response and corrective-action record for a Complaint.
+
+    Only the verified owner of the associated Restaurant may create responses.
+    Customers and reviewers/admins can view response history.
+    """
+
+    complaint = models.ForeignKey(
+        Complaint,
+        on_delete=models.CASCADE,
+        related_name="responses",
+        verbose_name="complaint",
+    )
+    responder = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="complaint_responses",
+        verbose_name="responder",
+    )
+    response_text = models.TextField(verbose_name="response")
+    corrective_action = models.TextField(
+        blank=True,
+        default="",
+        verbose_name="corrective action",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "complaint_responses"
+        ordering = ["created_at", "id"]
+        verbose_name = "complaint response"
+        verbose_name_plural = "complaint responses"
+        indexes = [
+            models.Index(
+                fields=["complaint", "created_at"],
+                name="complaint_resp_created_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Response #{self.pk} on Complaint #{self.complaint_id}"

@@ -1,12 +1,11 @@
 # FoodGuard AI — Render deployment requirements.
 #
-# Extends the base requirements.txt (kept minimal/mock-mode-capable for
-# local dev and other deployment targets) with the one additional heavy
-# dependency Render's build needs: torch/torchvision, so the AI analysis
-# endpoint actually runs the SYNTHETIC DEVELOPMENT model (see
-# docs/ml/TRAINING_PIPELINE.md) instead of silently staying in mock mode.
+# Extends the base requirements.txt with torch/torchvision for real model
+# inference. A validated model bundle must be provisioned separately; when it
+# is absent, the API reports MODEL_NOT_AVAILABLE rather than generating a
+# synthetic prediction.
 #
-# gunicorn / whitenoise / dj-database-url now live in the base
+# gunicorn / whitenoise / dj-database-url live in the base
 # requirements.txt (they're small and always safe to have installed, even
 # in dev) — this file only adds what's genuinely deployment-specific.
 #

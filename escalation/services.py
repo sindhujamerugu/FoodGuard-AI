@@ -14,10 +14,11 @@ Responsibilities
 No AI logic. No notification logic. No translation logic.
 """
 
+from django.db import transaction
 from django.utils import timezone
 
 from complaints.models import Complaint, ReviewerActivity
-from escalation.models import Escalation
+from escalation.models import Escalation, EscalationHistory
 from users.models import User
 
 
@@ -98,6 +99,16 @@ class EscalationService:
             status=Escalation.Status.PENDING,
         )
 
+        EscalationHistory.objects.create(
+            escalation=escalation,
+            actor=requesting_user,
+            action=EscalationHistory.Action.CREATED,
+            to_level=escalation_level,
+            new_assignee=assigned_to_user,
+            new_status=Escalation.Status.PENDING,
+            reason=reason,
+        )
+
         self._record_review_activity(
             actor=requesting_user,
             escalation=escalation,
@@ -138,9 +149,10 @@ class EscalationService:
     # Update
     # ------------------------------------------------------------------
 
-    def update(self, escalation: Escalation, validated_data: dict) -> Escalation:
+    def update(self, escalation: Escalation, validated_data: dict, requesting_user=None) -> Escalation:
         previous_status = escalation.status
         previous_assignee = escalation.assigned_to
+        previous_level = escalation.escalation_level
         new_status = validated_data.get("status")
         if new_status and new_status != escalation.status:
             self._check_status_transition(escalation.status, new_status)
@@ -159,9 +171,39 @@ class EscalationService:
         else:
             escalation.resolved_at = None
 
-        escalation.save()
+        actor = requesting_user if (requesting_user and getattr(requesting_user, "is_authenticated", False)) else escalation.created_by
+
+        with transaction.atomic():
+            escalation.save()
+
+            if new_status == Escalation.Status.CLOSED:
+                hist_action = EscalationHistory.Action.CLOSED
+            elif new_status == Escalation.Status.RESOLVED:
+                hist_action = EscalationHistory.Action.RESOLVED
+            elif new_status and new_status != previous_status:
+                hist_action = EscalationHistory.Action.STATUS_CHANGED
+            elif escalation.assigned_to_id != getattr(previous_assignee, "pk", None):
+                hist_action = EscalationHistory.Action.REASSIGNED
+            elif escalation.escalation_level != previous_level:
+                hist_action = EscalationHistory.Action.LEVEL_CHANGED
+            else:
+                hist_action = EscalationHistory.Action.STATUS_CHANGED
+
+            EscalationHistory.objects.create(
+                escalation=escalation,
+                actor=actor,
+                action=hist_action,
+                from_level=previous_level,
+                to_level=escalation.escalation_level,
+                previous_assignee=previous_assignee,
+                new_assignee=escalation.assigned_to,
+                previous_status=previous_status,
+                new_status=escalation.status,
+                reason=escalation.resolution_notes or "",
+            )
+
         self._record_review_activity(
-            actor=escalation.created_by,
+            actor=actor,
             escalation=escalation,
             complaint=escalation.complaint,
             action_type=ReviewerActivity.ActionType.ESCALATION_UPDATED,
@@ -174,6 +216,8 @@ class EscalationService:
             metadata={
                 "previous_status": previous_status,
                 "new_status": escalation.status,
+                "previous_level": previous_level,
+                "new_level": escalation.escalation_level,
                 "previous_assignee_id": getattr(previous_assignee, "pk", None),
                 "new_assignee_id": getattr(escalation.assigned_to, "pk", None),
             },
@@ -232,7 +276,11 @@ class EscalationService:
         Warn but don't hard-block if it's in another non-terminal state,
         to allow flexibility for admins.  Hard-block RESOLVED/CLOSED.
         """
-        terminal = {Complaint.Status.RESOLVED, Complaint.Status.CLOSED}
+        terminal = {
+            Complaint.Status.RESOLVED,
+            Complaint.Status.CLOSED,
+            Complaint.Status.REJECTED,
+        }
         if complaint.status in terminal:
             raise EscalationError(
                 f"Cannot escalate a complaint that is already "

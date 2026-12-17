@@ -92,6 +92,7 @@ describe('LanguageContext — Full 6-Language Localization Suite', () => {
     expect(screen.getByTestId('current-language')).toHaveTextContent('te')
     const text = screen.getByTestId('translated').textContent ?? ''
     expect(text).toBe('రద్దు చేయండి')
+    expect(document.documentElement.lang).toBe('te')
   })
 
   it('switches to Hindi and renders real Hindi text immediately without page reload', async () => {

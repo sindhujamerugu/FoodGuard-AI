@@ -15,6 +15,7 @@ import { EmptyState } from '@/components/states/EmptyState'
 import { ErrorState } from '@/components/states/ErrorState'
 import { ListSkeleton } from '@/components/states/LoadingSkeleton'
 import { Reveal } from '@/components/motion/Reveal'
+import { useAuth } from '@/context/AuthContext'
 import {
   useMarkAllRead,
   useMarkNotificationRead,
@@ -35,6 +36,7 @@ function eventIcon(type: NotificationEventType) {
       return Sparkles
     case 'COMPLAINT_SUBMITTED':
     case 'COMPLAINT_STATUS_CHANGED':
+    case 'RESTAURANT_RESPONDED':
       return MessageSquare
     case 'ESCALATION_CREATED':
     case 'ESCALATION_UPDATED':
@@ -51,6 +53,7 @@ function eventTone(type: NotificationEventType): 'primary' | 'warning' | 'succes
     case 'ESCALATION_UPDATED': return 'warning'
     case 'REPORT_STATUS_CHANGED': return 'info'
     case 'COMPLAINT_STATUS_CHANGED': return 'info'
+    case 'RESTAURANT_RESPONDED': return 'success'
     default: return 'primary'
   }
 }
@@ -85,6 +88,7 @@ function relativeTime(dateStr: string, language: string): string {
 function NotificationItem({ notification }: { notification: Notification }) {
   const t      = useTranslation()
   const nav    = useNavigate()
+  const { user } = useAuth()
   const mark   = useMarkNotificationRead()
   const Icon   = eventIcon(notification.event_type)
   const tone   = eventTone(notification.event_type)
@@ -93,6 +97,12 @@ function NotificationItem({ notification }: { notification: Notification }) {
   function handleClick() {
     if (!notification.is_read) {
       mark.mutate(notification.id)
+    }
+    if (user?.role === 'RESTAURANT_USER') {
+      if (notification.related_complaint) {
+        nav(`/restaurant/complaints/${notification.related_complaint}`)
+      }
+      return
     }
     if (notification.related_report) {
       nav(`/reports/${notification.related_report}`)

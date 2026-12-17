@@ -42,7 +42,7 @@ This document lists every verified framework, library, runtime, database, and de
 |---|---|---|---|
 | **Deep Learning Framework** | PyTorch (`torch`, `torchvision`) | `2.14.0` / `0.29.0` (CPU wheels in `requirements-render.txt`) | **Not installed** in local `.venv` by default; lazily imported so Django runs without it |
 | **Model Architecture** | `MobileNetV3-Small` | 3-class classifier (`normal`, `spoilage_indicator`, `mold_like_growth`) | Trained via `src/ml/train.py` |
-| **Fallback Behavior** | Mock inference | Returns `risk: "HUMAN_REVIEW"`, `confidence: 0.0`, `model_name: "mock-foodguard-ai"` | Active whenever `models/food_quality/model.pt` is absent |
+| **Unavailable Behavior** | Explicit API error | Returns HTTP `503` with `code: "MODEL_NOT_AVAILABLE"` when validated model artifacts or runtime dependencies are unavailable | Active until all required real-model artifacts are configured |
 
 ---
 

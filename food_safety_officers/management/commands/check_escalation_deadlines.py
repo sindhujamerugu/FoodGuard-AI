@@ -32,7 +32,7 @@ import logging
 
 from django.core.management.base import BaseCommand
 
-from food_safety_officers.services import process_overdue
+from escalation.scheduler import run_sla_cycle
 
 logger = logging.getLogger("foodguard")
 
@@ -63,12 +63,17 @@ class Command(BaseCommand):
             )
         )
 
-        summary = process_overdue(dry_run=dry_run)
+        cycle = run_sla_cycle(dry_run=dry_run)
+        summary = cycle.get("officers") or {"checked": 0, "escalated": 0, "final_level": 0, "skipped": 0, "errors": 0}
+        complaint_summary = cycle.get("complaints") or {"checked": 0, "overdue": 0, "escalated": 0, "stepped_up": 0, "errors": 0}
 
-        self.stdout.write(f"{prefix}Checked  : {summary['checked']}")
-        self.stdout.write(f"{prefix}Escalated: {summary['escalated']}")
-        self.stdout.write(f"{prefix}Final lvl: {summary['final_level']}")
-        self.stdout.write(f"{prefix}Skipped  : {summary['skipped']}")
+        self.stdout.write(f"{prefix}Officer Checked  : {summary['checked']}")
+        self.stdout.write(f"{prefix}Officer Escalated: {summary['escalated']}")
+        self.stdout.write(f"{prefix}Officer Final lvl: {summary['final_level']}")
+        self.stdout.write(f"{prefix}Officer Skipped  : {summary['skipped']}")
+        self.stdout.write(f"{prefix}Complaint Checked: {complaint_summary['checked']}")
+        self.stdout.write(f"{prefix}Complaint Overdue: {complaint_summary['overdue']}")
+        self.stdout.write(f"{prefix}Complaint Esc    : {complaint_summary['escalated']} (step-ups: {complaint_summary['stepped_up']})")
 
         if summary["errors"]:
             self.stdout.write(

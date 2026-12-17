@@ -3,7 +3,7 @@ FoodGuard AI — ai_analysis test suite (Step 5).
 
 24 tests covering:
   - AIAnalysis model creation and constraints
-  - Service: mock result, metadata, upsert behaviour
+  - Service: missing-model rejection and real-model metadata/upsert behaviour
   - API: POST /analyze/, GET /analysis/ (auth, ownership, 404s)
   - Permission boundaries: customer, reviewer, admin, restaurant user
   - Response structure and security (no password fields)
@@ -15,6 +15,7 @@ import tempfile
 
 from decimal import Decimal
 from pathlib import Path
+from contextlib import contextmanager
 from unittest.mock import patch
 from django.core.exceptions import ValidationError
 from django.test import override_settings
@@ -25,7 +26,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from ai_analysis import services as ai_services
 from ai_analysis.models import AIAnalysis
-from ai_analysis.services import AIAnalysisService, AnalysisError, _MOCK_RESULT
+from ai_analysis.services import AIAnalysisService, AnalysisError, ModelNotAvailableError
 from food_reports.models import FoodReport
 from restaurants.models import Restaurant
 from users.models import User
@@ -33,18 +34,38 @@ from users.models import User
 # ai_analysis/services.py resolves _MODEL_PT / _LABEL_MAP once, from
 # settings, at import time -- so whether a machine happens to have a real
 # (or synthetic development) model.pt at FOOD_QUALITY_MODEL_DIR is ambient
-# state these mock-mode tests must not depend on. Patching the two
-# module-level path globals forces the mock branch deterministically,
-# regardless of what's actually on disk on the machine running the suite.
+# state these missing-model tests must not depend on. Patching the two
+# module-level path globals forces the unavailable-model branch deterministically.
 _NO_MODEL_HERE = Path(tempfile.mkdtemp()) / "no_model_here" / "model.pt"
 
 
-def _force_mock_mode():
+def _force_no_model():
     return patch.multiple(
         ai_services,
         _MODEL_PT=_NO_MODEL_HERE,
         _LABEL_MAP=_NO_MODEL_HERE.with_name("label_map.json"),
     )
+
+
+_REAL_RESULT = {
+    "food": "normal",
+    "risk": AIAnalysis.Risk.LOW,
+    "confidence": 0.91,
+    "concerns": ["normal"],
+    "message": "Preliminary visual assessment completed.",
+    "model_name": "foodguard-quality-v1",
+    "model_version": "1.0.0",
+}
+
+
+@contextmanager
+def _real_model_available():
+    with (
+        patch.object(AIAnalysisService, "_has_model_artifacts", return_value=True),
+        patch("ai_analysis.services._run_real_analysis", return_value=_REAL_RESULT),
+    ):
+        yield
+
 
 TEMP_MEDIA = tempfile.mkdtemp()
 
@@ -193,35 +214,33 @@ class TestAIAnalysisService(APITestCase):
         with self.assertRaises(AnalysisError):
             self.service.analyze_food_report(self.report_no_image)
 
-    def test_13_mock_service_returns_deterministic_result(self):
-        with _force_mock_mode():
-            a = self.service.analyze_food_report(self.report_with_image)
-        self.assertEqual(a.status, AIAnalysis.Status.COMPLETED)
-        self.assertEqual(a.risk, _MOCK_RESULT["risk"])
-        self.assertEqual(float(a.confidence), _MOCK_RESULT["confidence"])
-        self.assertEqual(a.concerns, _MOCK_RESULT["concerns"])
+    def test_13_missing_model_does_not_create_a_result(self):
+        with _force_no_model():
+            with self.assertRaises(ModelNotAvailableError):
+                self.service.analyze_food_report(self.report_with_image)
+        self.assertFalse(AIAnalysis.objects.filter(food_report=self.report_with_image).exists())
 
-    def test_14_mock_model_metadata_is_correct(self):
-        with _force_mock_mode():
-            a = self.service.analyze_food_report(self.report_with_image)
-        self.assertEqual(a.model_name, "mock-foodguard-ai")
-        self.assertEqual(a.model_version, "0.1.0")
+    def test_14_real_model_result_is_persisted(self):
+        with _force_no_model():
+            with _real_model_available():
+                analysis = self.service.analyze_food_report(self.report_with_image)
+        self.assertEqual(analysis.status, AIAnalysis.Status.COMPLETED)
+        self.assertEqual(analysis.model_name, "foodguard-quality-v1")
+        self.assertAlmostEqual(float(analysis.confidence), 0.91, places=3)
 
     def test_23_repeated_analysis_updates_existing_record(self):
         """Running analysis twice must not create duplicate rows."""
-        self.service.analyze_food_report(self.report_with_image)
-        self.service.analyze_food_report(self.report_with_image)
+        with _real_model_available():
+            self.service.analyze_food_report(self.report_with_image)
+            self.service.analyze_food_report(self.report_with_image)
         count = AIAnalysis.objects.filter(food_report=self.report_with_image).count()
         self.assertEqual(count, 1)
 
-    def test_24_ai_output_is_preliminary_visual_assessment(self):
-        """Message must not claim scientific certainty."""
-        with _force_mock_mode():
-            a = self.service.analyze_food_report(self.report_with_image)
-        # Message must contain the mock indicator, not fabricated certainty
-        self.assertIn("mock mode", a.message.lower())
-        # Confidence must be 0.0 in mock mode (no fake accuracy)
-        self.assertEqual(float(a.confidence), 0.0)
+    def test_24_missing_model_is_reported_without_success_fallback(self):
+        with _force_no_model():
+            with self.assertRaises(ModelNotAvailableError) as error:
+                self.service.analyze_food_report(self.report_with_image)
+        self.assertEqual(error.exception.code, "MODEL_NOT_AVAILABLE")
 
 
 # ===========================================================================
@@ -243,7 +262,8 @@ class TestAnalyzeEndpoint(APITestCase):
 
     # 9 — customer can analyze own report
     def test_09_customer_can_analyze_own_report(self):
-        resp = self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
+        with _real_model_available():
+            resp = self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
     # 10 — customer cannot analyze another customer's report
@@ -267,7 +287,8 @@ class TestAnalyzeEndpoint(APITestCase):
 
     # 15 — POST analyze endpoint returns analysis fields
     def test_15_post_analyze_endpoint(self):
-        resp = self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
+        with _real_model_available():
+            resp = self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         data = resp.json()
         self.assertIn("status", data)
@@ -276,7 +297,8 @@ class TestAnalyzeEndpoint(APITestCase):
     # 16 — GET analysis endpoint
     def test_16_get_analysis_endpoint(self):
         # Create analysis first
-        self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
+        with _real_model_available():
+            self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
         resp = self.client.get(RESULT_URL(self.report.pk), **auth(self.customer))
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
@@ -289,19 +311,22 @@ class TestAnalyzeEndpoint(APITestCase):
 
     # 18 — reviewer can access analysis
     def test_18_reviewer_access(self):
-        self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
+        with _real_model_available():
+            self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
         resp = self.client.get(RESULT_URL(self.report.pk), **auth(self.reviewer))
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
     # 19 — admin can access analysis
     def test_19_admin_access(self):
-        self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
+        with _real_model_available():
+            self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
         resp = self.client.get(RESULT_URL(self.report.pk), **auth(self.admin_user))
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
     # 20 — restaurant user cannot access analysis even for own restaurant
     def test_20_restaurant_user_restriction(self):
-        self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
+        with _real_model_available():
+            self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
         resp = self.client.get(
             RESULT_URL(self.report.pk), **auth(self.restaurant_user)
         )
@@ -309,7 +334,8 @@ class TestAnalyzeEndpoint(APITestCase):
 
     # 21 — API response structure
     def test_21_api_response_structure(self):
-        resp = self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
+        with _real_model_available():
+            resp = self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
         data = resp.json()
         for field in [
             "id", "food_report", "status", "risk", "confidence",
@@ -320,7 +346,14 @@ class TestAnalyzeEndpoint(APITestCase):
 
     # 22 — no password or internal security fields exposed
     def test_22_no_password_fields_in_response(self):
-        resp = self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
+        with _real_model_available():
+            resp = self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
         data = resp.json()
         for forbidden in ["password", "secret_key", "token", "hash"]:
             self.assertNotIn(forbidden, data)
+
+    def test_model_unavailable_returns_service_unavailable_without_analysis(self):
+        response = self.client.post(ANALYZE_URL(self.report.pk), **auth(self.customer))
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(response.json()["code"], "MODEL_NOT_AVAILABLE")
+        self.assertFalse(AIAnalysis.objects.filter(food_report=self.report).exists())

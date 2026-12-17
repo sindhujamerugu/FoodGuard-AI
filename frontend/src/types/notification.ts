@@ -11,6 +11,7 @@ export type NotificationEventType =
   | 'FEEDBACK_SUBMITTED'
   | 'FEEDBACK_APPROVED'
   | 'FEEDBACK_REJECTED'
+  | 'RESTAURANT_RESPONDED'
 
 export interface Notification {
   id: number

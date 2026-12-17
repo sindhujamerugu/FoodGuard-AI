@@ -198,7 +198,7 @@ export default function Profile() {
                 {initials(user.first_name, user.last_name)}
               </div>
               <div>
-                <p className="text-sm font-medium text-primary-200">{t('role.customer')}</p>
+                <p className="text-sm font-medium text-primary-200">{roleLabel}</p>
                 <h1 className="text-2xl font-bold text-white sm:text-3xl">
                   {user.first_name} {user.last_name}
                 </h1>

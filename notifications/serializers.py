@@ -4,18 +4,18 @@ from notifications.models import Notification
 from translation.strings import resolve_language, translate_system_string
 
 # event_type -> (catalog key, related-object attribute to supply as `title`)
-# Deliberately covers only the event types whose exact display text can be
-# reconstructed from data still available on the notification's related
-# object today (its current title). COMPLAINT_STATUS_CHANGED needs the
-# status *at the time the notification was raised*, which isn't stored
-# separately from the pre-rendered message — rather than guess or fabricate
-# that, notifications for it (and the other event types not listed here)
-# honestly fall back to the original English `message`. See
-# docs/... multilingual status notes for this known limitation.
+# Status-change messages remain in their original wording because the status
+# at notification time is not stored separately from the rendered message.
 _TRANSLATABLE_EVENTS: dict[str, tuple[str, str]] = {
     Notification.EventType.REPORT_SUBMITTED: ("notification.report_submitted", "related_report"),
     Notification.EventType.AI_ANALYSIS_COMPLETED: ("notification.ai_analysis_completed", "related_report"),
     Notification.EventType.COMPLAINT_SUBMITTED: ("notification.complaint_submitted", "related_complaint"),
+    Notification.EventType.ESCALATION_CREATED: ("notification.escalation_created", "related_complaint"),
+    Notification.EventType.ESCALATION_UPDATED: ("notification.escalation_updated", "related_complaint"),
+    Notification.EventType.FEEDBACK_SUBMITTED: ("notification.feedback_submitted", "related_complaint"),
+    Notification.EventType.FEEDBACK_APPROVED: ("notification.feedback_approved", "related_complaint"),
+    Notification.EventType.FEEDBACK_REJECTED: ("notification.feedback_rejected", "related_complaint"),
+    Notification.EventType.RESTAURANT_RESPONDED: ("notification.restaurant_responded", "related_complaint"),
 }
 
 

@@ -84,9 +84,8 @@ class TestLocalizedMessageField(unittest.TestCase):
         text = serializer.get_localized_message(stub)
         self.assertTrue(any("ऀ" <= ch <= "ॿ" for ch in text))
 
-    def test_unsupported_language_falls_back_to_english(self):
-        # Tamil is a valid User.Language choice with no catalog coverage.
-        serializer = _serializer_with_language("ta")
+    def test_unknown_language_falls_back_to_english(self):
+        serializer = _serializer_with_language("fr")
         stub = _analysis_stub(concerns=["normal"])
         text = serializer.get_localized_message(stub)
         self.assertIn("NOT a scientific food-safety certification", text)
@@ -120,14 +119,14 @@ class TestMessageLanguageField(unittest.TestCase):
         self.assertEqual(serializer.get_message_language(stub), "hi")
 
     def test_reports_english_when_unsupported(self):
-        serializer = _serializer_with_language("kn")
+        serializer = _serializer_with_language("xx")
         stub = _analysis_stub()
         self.assertEqual(serializer.get_message_language(stub), "en")
 
     def test_matches_the_language_localized_message_is_actually_in(self):
         """message_language must never lie about what localized_message
         contains — a client relies on this instead of sniffing script."""
-        for lang in ("en", "te", "hi", "ta"):
+        for lang in ("en", "te", "hi", "ta", "kn", "mr", "ml"):
             serializer = _serializer_with_language(lang)
             stub = _analysis_stub(concerns=["normal"])
             reported_language = serializer.get_message_language(stub)

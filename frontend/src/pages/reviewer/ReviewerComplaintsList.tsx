@@ -82,7 +82,7 @@ export default function ReviewerComplaintsList() {
         !term ||
         c.title.toLowerCase().includes(term) ||
         c.restaurant.name.toLowerCase().includes(term) ||
-        `${c.customer.first_name} ${c.customer.last_name}`.toLowerCase().includes(term) ||
+        `${c.customer?.first_name ?? ''} ${c.customer?.last_name ?? ''}`.toLowerCase().includes(term) ||
         String(c.id).includes(term)
 
       return matchesStatus && matchesPriority && matchesCategory && matchesSearch
@@ -315,9 +315,9 @@ export default function ReviewerComplaintsList() {
                   <td className="px-5 py-4">
                     <div className="text-xs">
                       <p className="font-medium text-neutral-800">
-                        {c.customer.first_name} {c.customer.last_name}
+                        {c.customer ? `${c.customer.first_name} ${c.customer.last_name}` : '—'}
                       </p>
-                      <p className="text-neutral-400 truncate max-w-40">{c.customer.email}</p>
+                      <p className="text-neutral-400 truncate max-w-40">{c.customer?.email ?? ''}</p>
                     </div>
                   </td>
 

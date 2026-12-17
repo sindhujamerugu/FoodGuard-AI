@@ -10,8 +10,8 @@ interface LanguageSelectorProps {
 }
 
 /** Global and pre-auth language switcher.
- * Lists all six supported UI languages in their authentic native scripts:
- * English, తెలుగు, हिन्दी, தமிழ், ಕನ್ನಡ, मराठी.
+ * Lists all seven supported UI languages in their authentic native scripts:
+ * English, తెలుగు, हिन्दी, தமிழ், ಕನ್ನಡ, मराठी, മലയാളം.
  * Switching updates the page immediately and persists the choice to localStorage. */
 export function LanguageSelector({ variant = 'ghost', className }: LanguageSelectorProps) {
   const { language, setLanguage, t } = useLanguage()

@@ -27,7 +27,6 @@ import {
   ShieldAlert,
   Sparkles,
   TrendingUp,
-  User,
 } from 'lucide-react'
 import { AppShell } from '@/components/layout/AppShell'
 import { Reveal } from '@/components/motion/Reveal'
@@ -71,9 +70,7 @@ function StatCard({ label, value, icon: Icon, color, loading, to }: StatCardProp
       <div className="min-w-0">
         <p className="text-xs font-semibold uppercase tracking-wider text-neutral-400 truncate">{label}</p>
         <p className={cn('mt-1 text-3xl font-black leading-none', c.value)}>
-          {loading
-            ? <span className="inline-block h-8 w-8 animate-pulse rounded bg-neutral-200" />
-            : value}
+          {loading ? <span className="text-2xl font-semibold text-neutral-300">—</span> : value}
         </p>
       </div>
     </div>
@@ -169,8 +166,9 @@ export default function Dashboard() {
     .sort((a, b) => new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime())
     .slice(0, 4)
 
-  // Show up to 4 most-recent notifications (read + unread)
-  const recentNotifs  = [...notifications]
+  // Keep the dashboard focused on updates that still need attention.
+  const recentNotifs  = notifications
+    .filter(n => !n.is_read)
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
     .slice(0, 4)
   const unreadCount   = notifications.filter(n => !n.is_read).length
@@ -191,9 +189,9 @@ export default function Dashboard() {
                 {initials(user?.first_name ?? '', user?.last_name ?? '')}
               </div>
               <div>
-                <p className="text-sm font-medium text-primary-200">Food Safety Portal</p>
+                <p className="text-sm font-medium text-primary-200">{t('dashboard.customer.portalLabel')}</p>
                 <h1 className="text-2xl font-bold text-white sm:text-3xl">
-                  {firstName ? `Welcome back, ${firstName}! 👋` : 'Welcome back!'}
+                          {firstName ? t('dashboard.customer.welcome', { name: firstName }) : t('dashboard.customer.heading')}
                 </h1>
                 <p className="mt-1 max-w-sm text-sm text-primary-200">
                   {t('dashboard.customer.subtitle')}
@@ -201,11 +199,11 @@ export default function Dashboard() {
               </div>
             </div>
             <Link
-              to="/complaints/new"
+              to="/reports/new"
               className="inline-flex shrink-0 items-center gap-2 self-start rounded-xl bg-white px-5 py-2.5 text-sm font-bold text-primary-800 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-primary-50 hover:shadow-md sm:self-auto"
             >
               <Plus className="size-4" aria-hidden="true" />
-              Report Food Issue
+              {t('dashboard.customer.newReport')}
             </Link>
           </div>
         </div>
@@ -214,10 +212,10 @@ export default function Dashboard() {
       {/* ── 2. STATS ROW ────────────────────────────────────────────── */}
       <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
         {([
-          { label: 'Total Reports',   value: totalReports,    icon: FileText,     color: 'green' as const, to: '/reports',    loading: reportsQuery.isLoading },
-          { label: 'Awaiting Review', value: awaitingReview,  icon: Clock,        color: 'amber' as const, loading: reportsQuery.isLoading },
-          { label: 'Resolved',        value: resolvedReports, icon: CheckCircle2, color: 'blue'  as const, loading: reportsQuery.isLoading },
-          { label: 'Open Complaints', value: openComplaints,  icon: ShieldAlert,  color: 'red'   as const, to: '/complaints', loading: complaintsQuery.isLoading },
+          { label: t('dashboard.customer.statTotalReports'), value: totalReports, icon: FileText, color: 'green' as const, to: '/reports', loading: reportsQuery.isLoading },
+          { label: t('dashboard.customer.statAwaitingReview'), value: awaitingReview, icon: Clock, color: 'amber' as const, loading: reportsQuery.isLoading },
+          { label: t('dashboard.customer.statResolvedReports'), value: resolvedReports, icon: CheckCircle2, color: 'blue' as const, loading: reportsQuery.isLoading },
+          { label: t('dashboard.customer.statOpenComplaints'), value: openComplaints, icon: ShieldAlert, color: 'red' as const, to: '/complaints', loading: complaintsQuery.isLoading },
         ]).map((stat, i) => (
           <Reveal key={stat.label} delay={i * 55}>
             <StatCard {...stat} />
@@ -233,18 +231,18 @@ export default function Dashboard() {
         {/* Recent Reports */}
         <Reveal delay={0}>
           <section className="rounded-2xl border border-neutral-100 bg-white p-5 shadow-sm">
-            <SectionHeader icon={FileText} title="Recent Reports" viewAllTo="/reports" />
+            <SectionHeader icon={FileText} title={t('dashboard.customer.recentReports')} viewAllTo="/reports" viewAllLabel={t('common.viewAll')} />
             {reportsQuery.isLoading && <ListSkeleton items={3} />}
             {reportsQuery.isError   && <ErrorState onRetry={() => reportsQuery.refetch()} />}
             {reportsQuery.isSuccess && recentReports.length === 0 && (
               <div className="rounded-xl border border-dashed border-neutral-200 bg-neutral-50 py-8 text-center">
                 <FileText className="mx-auto mb-2 size-6 text-neutral-300" aria-hidden="true" />
-                <p className="text-sm text-neutral-500">No reports yet</p>
+                <p className="text-sm text-neutral-500">{t('dashboard.customer.noReportsTitle')}</p>
                 <Link
-                  to="/complaints/new"
+                  to="/reports/new"
                   className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-700"
                 >
-                  <Plus className="size-3.5" aria-hidden="true" /> File your first report
+                  <Plus className="size-3.5" aria-hidden="true" /> {t('dashboard.customer.createReport')}
                 </Link>
               </div>
             )}
@@ -271,14 +269,14 @@ export default function Dashboard() {
         {/* Recent Complaints */}
         <Reveal delay={60}>
           <section className="rounded-2xl border border-neutral-100 bg-white p-5 shadow-sm">
-            <SectionHeader icon={MessageSquare} title="Recent Complaints" viewAllTo="/complaints" />
+            <SectionHeader icon={MessageSquare} title={t('dashboard.customer.recentComplaints')} viewAllTo="/complaints" viewAllLabel={t('common.viewAll')} />
             {complaintsQuery.isLoading && <ListSkeleton items={3} />}
             {complaintsQuery.isError   && <ErrorState onRetry={() => complaintsQuery.refetch()} />}
             {complaintsQuery.isSuccess && recentComplaints.length === 0 && (
               <div className="rounded-xl border border-dashed border-neutral-200 bg-neutral-50 py-8 text-center">
                 <MessageSquare className="mx-auto mb-2 size-6 text-neutral-300" aria-hidden="true" />
-                <p className="text-sm text-neutral-500">No complaints yet</p>
-                <p className="mt-1 text-xs text-neutral-400">Complaints are filed after submitting a report.</p>
+                <p className="text-sm text-neutral-500">{t('dashboard.customer.noComplaintsTitle')}</p>
+                <p className="mt-1 text-xs text-neutral-400">{t('dashboard.customer.noComplaintsDesc')}</p>
               </div>
             )}
             {complaintsQuery.isSuccess && recentComplaints.length > 0 && (
@@ -307,7 +305,7 @@ export default function Dashboard() {
           <div className="mb-4 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Bell className="size-4 text-primary-600" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-neutral-900">Notifications</h2>
+              <h2 className="text-sm font-semibold text-neutral-900">{t('notifications.title')}</h2>
               {unreadCount > 0 && (
                 <span className="rounded-full bg-primary-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
                   {unreadCount}
@@ -318,7 +316,7 @@ export default function Dashboard() {
               to="/notifications"
               className="inline-flex items-center gap-1 text-xs font-medium text-primary-600 hover:text-primary-700 transition-colors"
             >
-              View all <ArrowRight className="size-3" aria-hidden="true" />
+              {t('common.viewAll')} <ArrowRight className="size-3" aria-hidden="true" />
             </Link>
           </div>
 
@@ -327,8 +325,8 @@ export default function Dashboard() {
             <div className="flex items-center gap-3 rounded-xl border border-dashed border-neutral-200 bg-neutral-50 px-5 py-4">
               <Bell className="size-5 shrink-0 text-neutral-300" aria-hidden="true" />
               <div>
-                <p className="text-sm font-medium text-neutral-500">You're all caught up</p>
-                <p className="text-xs text-neutral-400">Notifications will appear here when your reports or complaints are updated.</p>
+                <p className="text-sm font-medium text-neutral-500">{t('dashboard.customer.noNewNotifications')}</p>
+                <p className="text-xs text-neutral-400">{t('dashboard.customer.noNewNotificationsDesc')}</p>
               </div>
             </div>
           ) : (
@@ -370,35 +368,28 @@ export default function Dashboard() {
       {/* ── 5. QUICK ACTIONS — full-width, 4 equal cards ─────────────── */}
       <Reveal delay={80} className="mb-6">
         <section className="rounded-2xl border border-neutral-100 bg-white p-5 shadow-sm">
-          <h2 className="mb-4 text-sm font-semibold text-neutral-900">Quick Actions</h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <h2 className="mb-4 text-sm font-semibold text-neutral-900">{t('dashboard.customer.quickActionsTitle')}</h2>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {[
               {
-                label:   'Report Issue',
-                desc:    'File a new food safety report',
-                to:      '/complaints/new',
+                label:   t('dashboard.customer.quickActionReport'),
+                desc:    t('dashboard.customer.quickActionReportDesc'),
+                to:      '/reports/new',
                 Icon:    Plus,
                 primary: true,
               },
               {
-                label:   'My Reports',
-                desc:    'View and track all reports',
+                label:   t('dashboard.customer.quickActionReports'),
+                desc:    t('dashboard.customer.quickActionReportsDesc'),
                 to:      '/reports',
                 Icon:    FileText,
                 primary: false,
               },
               {
-                label:   'My Complaints',
-                desc:    'Track complaint progress',
+                label:   t('dashboard.customer.quickActionComplaints'),
+                desc:    t('dashboard.customer.quickActionComplaintsDesc'),
                 to:      '/complaints',
                 Icon:    TrendingUp,
-                primary: false,
-              },
-              {
-                label:   'My Profile',
-                desc:    'Manage your account',
-                to:      '/profile',
-                Icon:    User,
                 primary: false,
               },
             ].map(({ label, desc, to, Icon, primary }) => (
@@ -443,13 +434,10 @@ export default function Dashboard() {
             </div>
             <div>
               <h3 className="text-sm font-semibold text-primary-900">
-                AI-assisted food safety assessment
+                {t('dashboard.customer.aiInsightTitle')}
               </h3>
               <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-primary-700">
-                Every submitted report can receive a preliminary AI visual assessment — a fast,
-                transparent first look at possible food-quality concerns. Results are
-                <strong> indicative only</strong> and are not certified food-safety
-                determinations. A human reviewer always has the final say.
+                {t('dashboard.customer.aiInsightDesc')}
               </p>
             </div>
           </div>

@@ -467,3 +467,112 @@ class TestFeedbackResponse(APITestCase):
         fb = Feedback.objects.get(pk=pk)
         self.assertEqual(fb.comments, "Persisted to DB.")
         self.assertEqual(fb.rating, 4)
+
+
+@override_settings(MEDIA_ROOT=TEMP_MEDIA)
+class TestFeedbackModerationAndRatings(APITestCase):
+
+    def setUp(self):
+        self.customer = make_user()
+        self.reviewer = make_user(role=User.Role.REVIEWER)
+        self.admin = make_user(role=User.Role.ADMIN)
+        self.restaurant_user = make_user(role=User.Role.RESTAURANT_USER)
+        self.complaint = make_complaint(customer=self.customer)
+        self.restaurant = self.complaint.restaurant
+        self.feedback = Feedback.objects.create(
+            complaint=self.complaint,
+            customer=self.customer,
+            rating=4,
+            comments="Handled well.",
+        )
+
+    def _feedback_for_rating(self, rating, moderation_status):
+        customer = make_user()
+        report = FoodReport.objects.create(
+            customer=customer,
+            restaurant=self.restaurant,
+            title="Rating test report",
+            description="A test report for restaurant rating aggregation.",
+            status=FoodReport.Status.SUBMITTED,
+        )
+        complaint = Complaint.objects.create(
+            food_report=report,
+            customer=customer,
+            restaurant=self.restaurant,
+            title="Rating test complaint",
+            description="A resolved complaint for feedback.",
+            category=Complaint.Category.HYGIENE,
+            original_language="en",
+            status=Complaint.Status.RESOLVED,
+        )
+        return Feedback.objects.create(
+            complaint=complaint,
+            customer=customer,
+            rating=rating,
+            moderation_status=moderation_status,
+        )
+
+    def test_reviewer_can_moderate_and_internal_note_is_never_returned(self):
+        response = self.client.patch(
+            f"{LIST_URL}{self.feedback.pk}/moderate/",
+            {
+                "moderation_status": Feedback.ModerationStatus.APPROVED,
+                "moderation_note": "Verified.",
+            },
+            format="json",
+            **auth(self.reviewer),
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.json()["moderation_status"],
+            Feedback.ModerationStatus.APPROVED,
+        )
+        self.assertNotIn("moderation_note", response.json())
+        self.feedback.refresh_from_db()
+        self.assertEqual(self.feedback.moderation_note, "Verified.")
+
+    def test_admin_can_moderate_but_customer_and_restaurant_cannot(self):
+        admin_response = self.client.patch(
+            f"{LIST_URL}{self.feedback.pk}/moderate/",
+            {"moderation_status": Feedback.ModerationStatus.REJECTED},
+            format="json",
+            **auth(self.admin),
+        )
+        self.assertEqual(admin_response.status_code, status.HTTP_200_OK)
+
+        customer_response = self.client.patch(
+            f"{LIST_URL}{self.feedback.pk}/moderate/",
+            {"moderation_status": Feedback.ModerationStatus.APPROVED},
+            format="json",
+            **auth(self.customer),
+        )
+        restaurant_response = self.client.patch(
+            f"{LIST_URL}{self.feedback.pk}/moderate/",
+            {"moderation_status": Feedback.ModerationStatus.APPROVED},
+            format="json",
+            **auth(self.restaurant_user),
+        )
+        self.assertEqual(customer_response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(restaurant_response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_restaurant_aggregate_includes_approved_feedback_only(self):
+        approved = self._feedback_for_rating(
+            5, Feedback.ModerationStatus.APPROVED
+        )
+        self._feedback_for_rating(1, Feedback.ModerationStatus.PENDING)
+        self._feedback_for_rating(2, Feedback.ModerationStatus.REJECTED)
+        self.feedback.moderation_status = Feedback.ModerationStatus.APPROVED
+        self.feedback.save(update_fields=["moderation_status", "updated_at"])
+
+        response = self.client.get(
+            f"/api/v1/restaurants/{self.restaurant.pk}/rating/",
+            **auth(self.customer),
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.json()["total_ratings"], 2)
+        self.assertEqual(response.json()["average_rating"], 4.5)
+        self.assertEqual(response.json()["distribution"]["4"], 1)
+        self.assertEqual(response.json()["distribution"]["5"], 1)
+        self.assertEqual(approved.moderation_status, Feedback.ModerationStatus.APPROVED)

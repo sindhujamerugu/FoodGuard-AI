@@ -118,8 +118,8 @@ Custom `AbstractUser` with `username = None` (email is the login identifier).
 | `concerns` | `JSONB` | Default `[]` | List of concern label strings |
 | `message` | `TEXT` | Default `""` | Canonical English assessment message |
 | `analyzed_at` | `TIMESTAMP` | Nullable | Completion time |
-| `model_name` | `VARCHAR(100)` | Default `mock-foodguard-ai` | e.g., `foodguard-quality-v1` |
-| `model_version` | `VARCHAR(50)` | Default `0.1.0` | Model version string |
+| `model_name` | `VARCHAR(100)` | Blank until a real model runs | e.g., `foodguard-quality-v1` |
+| `model_version` | `VARCHAR(50)` | Blank until a real model runs | Model version string |
 | `created_at` | `TIMESTAMP` | Auto | Created timestamp |
 | `updated_at` | `TIMESTAMP` | Auto-now | Updated timestamp |
 

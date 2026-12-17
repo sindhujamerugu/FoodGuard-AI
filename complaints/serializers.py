@@ -1,7 +1,7 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
-from complaints.models import Complaint, ComplaintInvestigation, ReviewerActivity
+from complaints.models import Complaint, ComplaintInvestigation, ComplaintResponse, ReviewerActivity
 from food_reports.models import FoodReport
 from restaurants.models import Restaurant
 
@@ -24,6 +24,45 @@ class StaffMinimalSerializer(serializers.ModelSerializer):
         model = User
         fields = ["id", "email", "first_name", "last_name", "role"]
         read_only_fields = fields
+
+
+class ResponderMinimalSerializer(serializers.ModelSerializer):
+    """Non-PII responder summary (omits personal email) for complaint responses."""
+
+    class Meta:
+        model = User
+        fields = ["id", "first_name", "last_name", "role"]
+        read_only_fields = fields
+
+
+class ComplaintResponseSerializer(serializers.ModelSerializer):
+    responder = ResponderMinimalSerializer(read_only=True)
+
+    class Meta:
+        model = ComplaintResponse
+        fields = [
+            "id",
+            "complaint",
+            "responder",
+            "response_text",
+            "corrective_action",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class ComplaintResponseCreateSerializer(serializers.Serializer):
+    response_text = serializers.CharField()
+    corrective_action = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate_response_text(self, value: str) -> str:
+        if not value.strip():
+            raise serializers.ValidationError("Response text cannot be blank.")
+        return value.strip()
+
+    def validate_corrective_action(self, value: str) -> str:
+        return value.strip()
 
 
 class RestaurantMinimalSerializer(serializers.ModelSerializer):
@@ -145,6 +184,10 @@ class ComplaintReadSerializer(serializers.ModelSerializer):
     restaurant = RestaurantMinimalSerializer(read_only=True)
     food_report = FoodReportMinimalSerializer(read_only=True)
     rejected_by = StaffMinimalSerializer(read_only=True)
+    responses = ComplaintResponseSerializer(many=True, read_only=True)
+    sla_deadline_at = serializers.DateTimeField(source="effective_sla_deadline", read_only=True)
+    is_overdue = serializers.BooleanField(read_only=True)
+    sla_status = serializers.CharField(read_only=True)
 
     class Meta:
         model = Complaint
@@ -166,6 +209,50 @@ class ComplaintReadSerializer(serializers.ModelSerializer):
             "submitted_at",
             "updated_at",
             "resolved_at",
+            "sla_deadline_at",
+            "is_overdue",
+            "sla_status",
+            "responses",
+        ]
+        read_only_fields = fields
+
+
+class RestaurantComplaintReadSerializer(serializers.ModelSerializer):
+    """
+    Privacy-safe complaint representation for RESTAURANT_USER.
+
+    Never exposes customer PII (email/identity), GPS coordinates, or internal
+    investigation details.
+    """
+
+    restaurant = RestaurantMinimalSerializer(read_only=True)
+    food_report = FoodReportMinimalSerializer(read_only=True)
+    responses = ComplaintResponseSerializer(many=True, read_only=True)
+    sla_deadline_at = serializers.DateTimeField(source="effective_sla_deadline", read_only=True)
+    is_overdue = serializers.BooleanField(read_only=True)
+    sla_status = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = Complaint
+        fields = [
+            "id",
+            "food_report",
+            "restaurant",
+            "title",
+            "description",
+            "category",
+            "original_language",
+            "status",
+            "priority",
+            "resolution_notes",
+            "rejection_reason",
+            "submitted_at",
+            "updated_at",
+            "resolved_at",
+            "sla_deadline_at",
+            "is_overdue",
+            "sla_status",
+            "responses",
         ]
         read_only_fields = fields
 

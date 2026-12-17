@@ -406,8 +406,8 @@ else:
 # AI ANALYSIS — food-quality model configuration
 # ============================================================
 # Model artifacts (model.pt / label_map.json / train_config.json) are never
-# committed to the repo (see .gitignore) and may not exist on every machine —
-# ai_analysis falls back to the mock implementation when they're absent.
+# committed to the repo (see .gitignore). If they are absent, AI analysis
+# responds with MODEL_NOT_AVAILABLE rather than a placeholder prediction.
 
 FOOD_QUALITY_MODEL_DIR = Path(
     os.getenv("FOOD_QUALITY_MODEL_DIR") or str(BASE_DIR / "models" / "food_quality")
@@ -427,6 +427,22 @@ AI_CONFIDENCE_THRESHOLD = float(os.getenv("AI_CONFIDENCE_THRESHOLD", "0.70"))
 # translation. Set to a real provider name once one is actually configured.
 
 TRANSLATION_PROVIDER = os.getenv("TRANSLATION_PROVIDER", "none")
+
+
+# ============================================================
+# SLA DEADLINES & BACKGROUND ESCALATION SCHEDULER
+# ============================================================
+
+COMPLAINT_SLA_HOURS = {
+    "CRITICAL": int(os.getenv("SLA_HOURS_CRITICAL", "12")),
+    "HIGH": int(os.getenv("SLA_HOURS_HIGH", "24")),
+    "MEDIUM": int(os.getenv("SLA_HOURS_MEDIUM", "72")),
+    "LOW": int(os.getenv("SLA_HOURS_LOW", "120")),
+}
+
+SLA_ESCALATION_STEP_HOURS = int(os.getenv("SLA_ESCALATION_STEP_HOURS", "24"))
+SLA_CHECK_INTERVAL_SECONDS = int(os.getenv("SLA_CHECK_INTERVAL_SECONDS", "60"))
+ENABLE_SLA_SCHEDULER = os.getenv("ENABLE_SLA_SCHEDULER", "True").lower() in ("true", "1", "yes")
 
 
 # ============================================================
